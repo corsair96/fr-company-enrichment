@@ -329,7 +329,7 @@ function x402Manifest(c: Context<AppEnv>) {
     x402Version: "2",
     name: "French Company Enrichment",
     description:
-      "Enrich a French company by domain or SIREN: legal identity, address, activity, financials, officers, LEI and VAT.",
+      "Enrich a French company by domain, SIREN or SIRET: legal identity, address, activity, financials, officers, LEI and VAT.",
     // Directories read `resources`/`endpoints` (not `services`). Both forms hit
     // the same handler and are genuinely distinct URLs, so each is advertised.
     resources: [
@@ -355,12 +355,40 @@ function x402Manifest(c: Context<AppEnv>) {
         accepts,
       },
     ],
+    // Legacy `services` array, also read by some directories to count paid
+    // resources. Keep one entry per query mode so the three modes are visible.
     services: [
       {
-        name: "French Company Enrichment",
+        name: "French Company Enrichment — domain lookup",
         description:
-          "Enrich a French company by domain or SIREN. Returns SIREN, legal info, address, activity, financials, officers, LEI, VAT. Sources: SIRENE/INSEE, GLEIF, RDAP.",
-        endpoint: "/enrich",
+          "Enrich a French company by public domain name. Returns SIREN, SIRET, legal form, status, address, activity, financials, officers, LEI, VAT. Sources: SIRENE/INSEE, GLEIF, RDAP.",
+        endpoint: "/enrich?domain=airbus.com",
+        method: "GET",
+        price,
+        network: "base",
+        asset: "USDC",
+        payTo: PAY_TO,
+        networkId: network,
+        documentation: "/openapi.json",
+      },
+      {
+        name: "French Company Enrichment — SIREN lookup",
+        description:
+          "Enrich a French company by 9-digit SIREN. Returns legal identity, address, activity, financials, officers, LEI, VAT. Sources: SIRENE/INSEE, GLEIF.",
+        endpoint: "/enrich?siren=552081317",
+        method: "GET",
+        price,
+        network: "base",
+        asset: "USDC",
+        payTo: PAY_TO,
+        networkId: network,
+        documentation: "/openapi.json",
+      },
+      {
+        name: "French Company Enrichment — SIRET lookup",
+        description:
+          "Enrich a French establishment by 14-digit SIRET. Returns company data plus establishment details (address, type, NIC, date_debut). Sources: SIRENE/INSEE, GLEIF.",
+        endpoint: "/enrich?siret=38347481400100",
         method: "GET",
         price,
         network: "base",

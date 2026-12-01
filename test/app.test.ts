@@ -53,14 +53,17 @@ describe("free surface", () => {
     expect(body.x402Version).toBe("2");
     expect(body.mcp).toContain("/mcp");
     expect(body.openapi).toBe("/openapi.json");
+    expect(body.services).toHaveLength(3);
     expect(body.services[0]).toMatchObject({
-      endpoint: "/enrich",
+      endpoint: "/enrich?domain=airbus.com",
       price: "$0.05",
       asset: "USDC",
       payTo: PAY_TO,
       networkId: "eip155:8453",
       documentation: "/openapi.json",
     });
+    expect(body.services[1]).toMatchObject({ endpoint: "/enrich?siren=552081317" });
+    expect(body.services[2]).toMatchObject({ endpoint: "/enrich?siret=38347481400100" });
   });
 
   it("serves the x402 manifest on both discovery paths", async () => {
@@ -72,7 +75,7 @@ describe("free surface", () => {
         services: Array<Record<string, unknown>>;
       };
       expect(body.x402Version).toBe("2");
-      expect(body.services[0]).toMatchObject({ endpoint: "/enrich" });
+      expect(body.services[0]).toMatchObject({ endpoint: "/enrich?domain=airbus.com" });
     }
   });
 
@@ -87,7 +90,8 @@ describe("free surface", () => {
       }>;
     };
 
-    // `resources` (not `services`) is what directory crawlers read.
+    // `resources` is the modern discovery shape; `services` is the legacy
+    // array some directories still count paid resources from.
     expect(body.resources).toHaveLength(3);
     expect(body.resources[0]!.url).toContain("/enrich?domain=");
     expect(body.resources[1]!.url).toContain("/enrich?siren=");
