@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "French company enrichment API paid per call with x402 (USDC on Base)",
+  "license": "BUSL-1.1",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
