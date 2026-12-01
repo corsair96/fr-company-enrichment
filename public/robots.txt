@@ -1,0 +1,5 @@
+# French Company Enrichment API
+# https://fr-company-enrichment.apiforge.workers.dev/llms.txt
+
+User-agent: *
+Allow: /

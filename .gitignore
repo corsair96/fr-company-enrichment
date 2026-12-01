@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+
+# Build output
+.dist/
+.wraangler/
+
+# Environment
+.env
+.env.*
+
+# Wrangler secrets (local cache)
+.wrangler/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+
+# AGENTS.md (internal instructions, not for public)
+AGENTS.md
+
+# docs/ (internal documentation)
+docs/
+
+# Coverage
+coverage/
+
+# Temp
+tmp/

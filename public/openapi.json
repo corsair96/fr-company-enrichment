@@ -1,0 +1,1038 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "French Company Enrichment API",
+    "version": "1.0.0",
+    "summary": "Enrich a French company by domain or SIREN, paid per call in USDC on Base via x402.",
+    "description": "Returns legal identity (SIREN, SIRET, legal form, status), address, NAF activity, financials, officers, LEI and VAT number for French companies.\n\nThree paid query modes: **domain** (best-match search), **SIREN** (exact), and **SIRET** (exact, with establishment details). The paid endpoint uses **x402 v2** on Base mainnet with the **upfront** settlement flow: the facilitator settles the USDC payment *before* the handler runs, so no data is served before settlement. Input validation and rate limiting run before the payment middleware, so malformed requests are never charged.\n\nPayment: 0.05 USDC (`50000` base units, 6 decimals), asset `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`, `payTo` `0x5C153d500a2b781fc235cc2Bd91F148b16957166`, network `eip155:8453`.\n\nAn MCP server is available at `https://fr-company-enrichment-mcp.apiforge.workers.dev/mcp`.",
+    "contact": {
+      "name": "French Company Enrichment",
+      "url": "https://fr-company-enrichment.apiforge.workers.dev"
+    },
+    "license": {
+      "name": "Proprietary"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://fr-company-enrichment.apiforge.workers.dev",
+      "description": "Production (Base mainnet)"
+    },
+    {
+      "url": "http://localhost:8787",
+      "description": "Local development (wrangler dev)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "enrichment",
+      "description": "Paid company enrichment"
+    },
+    {
+      "name": "discovery",
+      "description": "Free metadata and discovery documents"
+    }
+  ],
+  "paths": {
+    "/enrich": {
+      "get": {
+        "tags": [
+          "enrichment"
+        ],
+        "operationId": "enrichCompany",
+        "summary": "Enrich a French company by domain, SIREN, or SIRET",
+        "description": "Exactly one of `domain`, `siren`, or `siret` must be provided; sending more than one is rejected with `400`.\n\nThe response is produced deterministically from public sources: API Recherche d'Entreprises (SIRENE/INSEE/RNE), GLEIF (LEI), RDAP, crt.sh and optionally Pappers. Successful results are cached for 24h (`cached: true`).\n\nA well-formed query with no matching company returns `404` because settlement happens before the upstream lookup.",
+        "security": [
+          {
+            "x402Payment": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": false,
+            "description": "Public domain name. IP addresses, internal hostnames and non-public TLDs are rejected before payment.",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "airbus.com",
+                "qonto.com"
+              ]
+            }
+          },
+          {
+            "name": "siren",
+            "in": "query",
+            "required": false,
+            "description": "Nine-digit SIREN. Placeholders such as `000000000` are rejected.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{9}$",
+              "examples": [
+                "383474814"
+              ]
+            }
+          },
+          {
+            "name": "siret",
+            "in": "query",
+            "required": false,
+            "description": "Fourteen-digit SIRET (9-digit SIREN + 5-digit NIC). Placeholders are rejected.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{14}$",
+              "examples": [
+                "38347481400015"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enriched company data (settled).",
+            "headers": {
+              "PAYMENT-RESPONSE": {
+                "description": "Base64 JSON settlement receipt returned by the facilitator.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrichResponse"
+                },
+                "example": {
+                  "siren": "383474814",
+                  "siret_siege": "38347481400100",
+                  "name": "AIRBUS",
+                  "legal_name": "AIRBUS",
+                  "legal_form": "SAS",
+                  "status": "active",
+                  "creation_date": "1991-10-18",
+                  "address": {
+                    "street": "2 Rond-Point Dewoitine",
+                    "postal_code": "31700",
+                    "city": "Blagnac",
+                    "region": "Occitanie"
+                  },
+                  "activity": {
+                    "naf_code": "30.30Z",
+                    "naf_label": "Construction aéronautique et spatiale",
+                    "description": null
+                  },
+                  "financials": {
+                    "capital": null,
+                    "revenue_latest": "57412795000",
+                    "revenue_year": 2024,
+                    "employees_range": "10000+"
+                  },
+                  "officers": [
+                    {
+                      "name": "FAURY",
+                      "first_name": "Guillaume",
+                      "role": "Président de SAS",
+                      "birth_year": 1968
+                    }
+                  ],
+                  "identifiers": {
+                    "lei": "529900FCMZ4LKXFD0R69",
+                    "vat_number": "FR89383474814",
+                    "ics": "383474814"
+                  },
+                  "establishment": {
+                    "siret": "38347481400015",
+                    "nic": "00015",
+                    "type_etablissement": "SIEGE",
+                    "adresse": "2 Rond-Point Dewoitine, 31700 Blagnac",
+                    "date_debut": "1991-10-18",
+                    "est_siege": true
+                  },
+                  "website": null,
+                  "sources": [
+                    {
+                      "name": "recherche-entreprises.api.gouv.fr",
+                      "matched": true
+                    },
+                    {
+                      "name": "GLEIF LEI",
+                      "matched": true
+                    }
+                  ],
+                  "confidence": 1,
+                  "cached": false,
+                  "timestamp": "2026-11-20T16:15:49.161Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or ambiguous input (never charged: validation runs before payment).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "invalid_input",
+                  "detail": "`domain` must be a public domain name such as acme.fr (IP addresses and internal hosts are rejected)"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment required. The `PAYMENT-REQUIRED` header contains the base64 JSON x402 v2 challenge. Pay it with an x402 client and retry with the `PAYMENT-SIGNATURE` header.",
+            "headers": {
+              "PAYMENT-REQUIRED": {
+                "description": "Base64 JSON `PaymentRequired` object (x402 v2).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Payment required"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No French company matched the query (settled; the lookup happens after payment).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "company_not_found",
+                  "detail": "No French company matched the provided domain, SIREN, or SIRET"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (10 req/min without a payment header, 30 req/min with one, per IP).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "rate_limited",
+                  "retry_after": 30
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error (no stack trace or upstream URL is ever returned).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "internal_error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A primary source or the payment facilitator is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "upstream": {
+                    "value": {
+                      "error": "upstream_timeout",
+                      "detail": "One or more data sources did not respond"
+                    }
+                  },
+                  "payment": {
+                    "value": {
+                      "error": "payment_unavailable",
+                      "detail": "The payment facilitator is unavailable"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-payment-info": {
+          "protocol": "x402",
+          "version": 2,
+          "scheme": "exact",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "assetSymbol": "USDC",
+          "amount": "50000",
+          "decimals": 6,
+          "payTo": "0x5C153d500a2b781fc235cc2Bd91F148b16957166",
+          "facilitator": "https://facilitator.payai.network",
+          "flow": "upfront"
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "health",
+        "summary": "Health check",
+        "responses": {
+          "200": {
+            "description": "Service is up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "version"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "const": "ok"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/.well-known/x402.json": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "x402Manifest",
+        "summary": "x402 discovery manifest",
+        "responses": {
+          "200": {
+            "description": "Machine-readable list of paid services, price, network, asset and payTo address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "x402Version",
+                    "services"
+                  ],
+                  "properties": {
+                    "x402Version": {
+                      "type": "string"
+                    },
+                    "services": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DiscoveryService"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "openapi",
+        "summary": "This OpenAPI document",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1 specification.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/llms.txt": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "llmsTxt",
+        "summary": "Markdown brief for AI agents",
+        "responses": {
+          "200": {
+            "description": "Short Markdown description of the API, its pricing and its endpoints.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/validate": {
+      "get": {
+        "tags": [
+          "discovery"
+        ],
+        "operationId": "validateInput",
+        "summary": "Validate a domain or SIREN before paying",
+        "description": "Free, deterministic check that normalizes the identifier and rejects IP addresses, internal hostnames, non-public TLDs, and invalid SIRET placeholders. No outbound request is made.",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Public domain name, e.g. airbus.com or https://www.airbus.com/contact."
+          },
+          {
+            "name": "siren",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{9}$"
+            },
+            "description": "Nine-digit SIREN, e.g. 383474814."
+          },
+          {
+            "name": "siret",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{14}$"
+            },
+            "description": "Fourteen-digit SIRET (SIREN + NIC), e.g. 38347481400015."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The identifier is acceptable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "valid",
+                    "kind"
+                  ],
+                  "properties": {
+                    "valid": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "domain",
+                        "siren",
+                        "siret"
+                      ]
+                    },
+                    "domain": {
+                      "type": "string"
+                    },
+                    "siren": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The identifier is not acceptable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "valid",
+                    "error",
+                    "detail"
+                  ],
+                  "properties": {
+                    "valid": {
+                      "type": "boolean",
+                      "const": false
+                    },
+                    "error": {
+                      "type": "string",
+                      "const": "invalid_input"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "x402Payment": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "PAYMENT-SIGNATURE",
+        "description": "x402 v2 payment payload (base64 JSON) built from the 402 challenge. Settlement is verified and settled by the facilitator before the request is served."
+      }
+    },
+    "schemas": {
+      "EnrichResponse": {
+        "type": "object",
+        "required": [
+          "siren",
+          "name",
+          "status",
+          "activity",
+          "financials",
+          "officers",
+          "identifiers",
+          "sources",
+          "confidence",
+          "cached",
+          "timestamp"
+        ],
+        "properties": {
+          "siren": {
+            "type": "string",
+            "pattern": "^[0-9]{9}$"
+          },
+          "siret_siege": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SIRET of the head office."
+          },
+          "name": {
+            "type": "string"
+          },
+          "legal_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "legal_form": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Short legal form derived from the INSEE nature juridique code, e.g. `SAS`, `SARL`, `SA`."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "ceased",
+              "unknown"
+            ]
+          },
+          "creation_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanyAddress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activity": {
+            "$ref": "#/components/schemas/CompanyActivity"
+          },
+          "financials": {
+            "$ref": "#/components/schemas/CompanyFinancials"
+          },
+          "officers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompanyOfficer"
+            }
+          },
+          "identifiers": {
+            "$ref": "#/components/schemas/CompanyIdentifiers"
+          },
+          "establishment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiretEstablishment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Establishment details returned when the query is a SIRET. Null for domain or SIREN queries."
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "`https://{domain}` for domain queries, `null` for SIREN queries."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceReport"
+            }
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Weighted share of attempted sources that matched (SIRENE 0.70, GLEIF 0.15, RDAP 0.05, crt.sh 0.05, Pappers 0.05), rounded to 2 decimals."
+          },
+          "cached": {
+            "type": "boolean"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CompanyAddress": {
+        "type": "object",
+        "required": [
+          "street",
+          "postal_code",
+          "city",
+          "region"
+        ],
+        "properties": {
+          "street": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "postal_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "city": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CompanyActivity": {
+        "type": "object",
+        "required": [
+          "naf_code",
+          "naf_label",
+          "description"
+        ],
+        "properties": {
+          "naf_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "INSEE NAF rev.2 code, e.g. `30.30Z`."
+          },
+          "naf_label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CompanyFinancials": {
+        "type": "object",
+        "required": [
+          "capital",
+          "revenue_latest",
+          "revenue_year",
+          "employees_range"
+        ],
+        "properties": {
+          "capital": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Share capital in EUR (string to avoid float precision loss), when available."
+          },
+          "revenue_latest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Latest revenue in EUR (string to avoid float precision loss)."
+          },
+          "revenue_year": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "employees_range": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "INSEE headcount bracket, e.g. `0`, `1-2`, `5000-9999`, `10000+`."
+          }
+        }
+      },
+      "CompanyOfficer": {
+        "type": "object",
+        "required": [
+          "name",
+          "first_name",
+          "role",
+          "birth_year"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "first_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "birth_year": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "CompanyIdentifiers": {
+        "type": "object",
+        "required": [
+          "lei",
+          "vat_number",
+          "ics"
+        ],
+        "properties": {
+          "lei": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "20-character GLEIF Legal Entity Identifier."
+          },
+          "vat_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^FR[0-9A-Z]{2}[0-9]{9}$"
+          },
+          "ics": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Intra-community identifier (SIREN for French companies)."
+          }
+        }
+      },
+      "SiretEstablishment": {
+        "type": "object",
+        "required": [
+          "siret",
+          "nic",
+          "type_etablissement",
+          "adresse",
+          "date_debut",
+          "est_siege"
+        ],
+        "properties": {
+          "siret": {
+            "type": "string",
+            "pattern": "^[0-9]{14}$",
+            "description": "14-digit SIRET of the establishment."
+          },
+          "nic": {
+            "type": "string",
+            "description": "5-digit Numéro Interne de Classement (NIC)."
+          },
+          "type_etablissement": {
+            "type": "string",
+            "enum": [
+              "SIEGE",
+              "ETABLISSEMENT_SECONDARYE"
+            ],
+            "description": "Whether this is a head office or secondary establishment."
+          },
+          "adresse": {
+            "type": "string",
+            "description": "Street address of the establishment."
+          },
+          "date_debut": {
+            "type": "string",
+            "format": "date",
+            "description": "ISO 8601 date the establishment became active."
+          },
+          "est_siege": {
+            "type": "boolean",
+            "description": "True for head offices."
+          }
+        }
+      },
+      "SourceReport": {
+        "type": "object",
+        "required": [
+          "name",
+          "matched"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "matched": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "timeout",
+              "http_error",
+              "invalid_response",
+              "too_large",
+              "blocked_redirect",
+              "network_error",
+              "not_found"
+            ]
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "examples": [
+              "invalid_input",
+              "company_not_found",
+              "rate_limited",
+              "payment_unavailable",
+              "internal_error"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "retry_after": {
+            "type": "integer"
+          }
+        }
+      },
+      "PaymentRequirements": {
+        "type": "object",
+        "required": [
+          "scheme",
+          "network",
+          "amount",
+          "asset",
+          "payTo"
+        ],
+        "properties": {
+          "scheme": {
+            "type": "string",
+            "const": "exact"
+          },
+          "network": {
+            "type": "string",
+            "const": "eip155:8453"
+          },
+          "amount": {
+            "type": "string",
+            "const": "50000"
+          },
+          "asset": {
+            "type": "string",
+            "const": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+          },
+          "payTo": {
+            "type": "string",
+            "const": "0x5C153d500a2b781fc235cc2Bd91F148b16957166"
+          },
+          "maxTimeoutSeconds": {
+            "type": "integer"
+          },
+          "extra": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "paymentFlow": {
+                "type": "string",
+                "const": "upfront"
+              }
+            }
+          }
+        }
+      },
+      "PaymentRequired": {
+        "type": "object",
+        "required": [
+          "x402Version",
+          "accepts"
+        ],
+        "properties": {
+          "x402Version": {
+            "type": "integer",
+            "const": 2
+          },
+          "error": {
+            "type": "string"
+          },
+          "resource": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "description": {
+                "type": "string"
+              },
+              "mimeType": {
+                "type": "string"
+              }
+            }
+          },
+          "accepts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentRequirements"
+            }
+          }
+        }
+      },
+      "DiscoveryService": {
+        "type": "object",
+        "required": [
+          "name",
+          "endpoint",
+          "method",
+          "price",
+          "network",
+          "asset",
+          "payTo"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "price": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "networkId": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "payTo": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

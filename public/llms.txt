@@ -1,0 +1,123 @@
+# French Company Enrichment API
+
+> Enrich a French company from its domain name, SIREN, or SIRET. Returns legal identity,
+> address, activity, financials, officers, LEI and VAT number as JSON.
+> Paid per call: 0.05 USDC on Base via x402 — no account, no API key, no signup.
+
+- Base URL: https://fr-company-enrichment.apiforge.workers.dev
+- OpenAPI 3.1: https://fr-company-enrichment.apiforge.workers.dev/openapi.json
+- MCP server: https://fr-company-enrichment-mcp.apiforge.workers.dev/mcp
+- Payment manifest: https://fr-company-enrichment.apiforge.workers.dev/.well-known/x402.json
+
+## Endpoint
+
+`GET /enrich?domain=airbus.com`, `GET /enrich?siren=383474814`, or `GET /enrich?siret=38347481400015`.
+
+Exactly one parameter:
+
+| Parameter | Format | Example |
+|---|---|---|
+| `domain` | Public domain name (IPs and internal hosts rejected) | `airbus.com` |
+| `siren` | 9 digits | `383474814` |
+| `siret` | 14 digits (SIREN + NIC) | `38347481400015` |
+
+## Payment (x402 v2)
+
+The endpoint settles **before** serving data (`upfront` flow):
+
+1. Call without payment → `402 Payment Required`. The `PAYMENT-REQUIRED` response
+   header is base64 JSON: network `eip155:8453` (Base), asset USDC
+   `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`, amount `50000` (0.05 USDC),
+   `payTo` `0x5C153d500a2b781fc235cc2Bd91F148b16957166`.
+2. Pay with any x402 v2 client (`@x402/fetch`, `x402-axios`, CDP, ...) and retry
+   with the `PAYMENT-SIGNATURE` header.
+3. `200 OK` + JSON body + `PAYMENT-RESPONSE` header (base64 JSON settlement
+   receipt, including the transaction hash).
+
+Malformed input is rejected with `400` **before** payment, so it is never
+charged. A well-formed query that matches no company returns `404` after
+settlement. Successful results are cached for 24h.
+
+## Example
+
+```bash
+curl -i "https://fr-company-enrichment.apiforge.workers.dev/enrich?siren=383474814"
+```
+
+```json
+{
+  "siren": "383474814",
+  "siret_siege": "38347481400100",
+  "name": "AIRBUS",
+  "legal_name": "AIRBUS",
+  "legal_form": "SAS",
+  "status": "active",
+  "creation_date": "1991-10-18",
+  "address": {
+    "street": "2 Rond-Point Dewoitine",
+    "postal_code": "31700",
+    "city": "Blagnac",
+    "region": "Occitanie"
+  },
+  "activity": {
+    "naf_code": "30.30Z",
+    "naf_label": "Construction aéronautique et spatiale"
+  },
+  "financials": {
+    "revenue_latest": "57412795000",
+    "revenue_year": 2024,
+    "employees_range": "10000+"
+  },
+  "identifiers": {
+    "lei": "529900FCMZ4LKXFD0R69",
+    "vat_number": "FR89383474814"
+  },
+  "establishment": {
+    "siret": "38347481400015",
+    "nic": "00015",
+    "type_etablissement": "SIEGE",
+    "adresse": "2 Rond-Point Dewoitine, 31700 Blagnac",
+    "date_debut": "1991-10-18",
+    "est_siege": true
+  },
+  "website": null,
+  "sources": [
+    { "name": "recherche-entreprises.api.gouv.fr", "matched": true },
+    { "name": "GLEIF LEI", "matched": true }
+  ],
+  "confidence": 1,
+  "cached": false
+}
+```
+
+## Free endpoints
+
+- `GET /` — service root (links + ownership proof)
+- `GET /health`
+- `GET /validate?domain=…` / `?siren=…` / `?siret=…` — free input check before paying
+- `GET /.well-known/x402.json` — x402 discovery manifest
+- `GET /openapi.json` — OpenAPI 3.1 specification
+- `GET /llms.txt` — this file
+
+## MCP (Model Context Protocol)
+
+Streamable HTTP endpoint: `https://fr-company-enrichment-mcp.apiforge.workers.dev/mcp`
+
+Dual-era server: modern clients (revision `2026-07-28`) call `server/discover`
+and send their revision in `_meta` / `MCP-Protocol-Version`; legacy clients use
+the `initialize` handshake (`2025-11-25` and earlier). Responses are plain JSON
+(no server-initiated SSE stream).
+
+Tools:
+
+- `enrich_company` — enrich by `domain`, `siren`, or `siret`; accepts an optional
+  `payment_signature` (base64 `PAYMENT-SIGNATURE` from an x402 client)
+- `validate_identifier` — free check that a `domain`, `siren`, or `siret` is acceptable
+  before paying
+- `get_api_info` — price, network, asset, `payTo`, sources and links
+
+## Data sources
+
+API Recherche d'Entreprises (SIRENE / INSEE / RNE), GLEIF (LEI), RDAP, crt.sh,
+and Pappers when configured. Results are deterministic and cached for 24h.
+French companies only.

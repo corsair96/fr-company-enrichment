@@ -1,0 +1,26 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "fr-company-enrichment-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+
+  "services": [
+    {
+      "binding": "API",
+      "service": "fr-company-enrichment"
+    }
+  ],
+
+  "vars": {
+    "API_BASE_URL": "https://fr-company-enrichment.apiforge.workers.dev",
+    // Whole-host claim on this host: verified through the well-known file.
+    "AGENT_TOOLS_CLAIM": "atc_Hw0c6TMDr-XgSooiFfM1wyH5YELtF0cf",
+    // Service-URL claim on /mcp: verified through the server card and the
+    // `agent-tools://ownership` resource. Both are public proof tokens.
+    "AGENT_TOOLS_URL_TOKEN": "atc_0IiwOOHAVE00sWScBl0uyLu1EVgkGq8E"
+  },
+
+  "observability": {
+    "enabled": true
+  }
+}

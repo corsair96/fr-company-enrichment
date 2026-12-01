@@ -1,0 +1,33 @@
+{
+  "name": "fr-company-enrichment",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "French company enrichment API paid per call with x402 (USDC on Base)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "smoke": "tsx scripts/smoke-test.ts",
+    "smoke:mcp": "tsx scripts/mcp-smoke-test.ts",
+    "preview": "tsx scripts/preview.ts"
+  },
+  "dependencies": {
+    "@x402/core": "^2.31.0",
+    "@x402/evm": "^2.31.0",
+    "@x402/hono": "^2.31.0",
+    "hono": "^4.13.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261120.1",
+    "@types/node": "^26.6.6",
+    "@x402/fetch": "^2.31.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "viem": "^2.58.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.165.0"
+  }
+}

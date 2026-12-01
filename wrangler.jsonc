@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "fr-company-enrichment",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  "kv_namespaces": [
+    {
+      "binding": "ENRICH_CACHE",
+      "id": "ef52861da57f47bb8b567cea9c6101da"
+    }
+  ],
+
+  "vars": {
+    "FACILITATOR_URL": "https://facilitator.payai.network",
+    "PRICE_USDC": "50000",
+    "NETWORK": "base",
+    "MCP_URL": "https://fr-company-enrichment-mcp.apiforge.workers.dev/mcp",
+    "AGENT_TOOLS_VERIFY": "atc_vop6pHPsdOF4JGQawfSZSZ5Wnj05PVeI",
+    "AGENT_TOOLS_CLAIM": "atc_vop6pHPsdOF4JGQawfSZSZ5Wnj05PVeI"
+  },
+
+  "assets": {
+    "directory": "./public"
+  },
+
+  "observability": {
+    "enabled": true
+  }
+}
