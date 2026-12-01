@@ -245,8 +245,13 @@ describe("MCP lifecycle", () => {
     ]);
     const enrich = body.result.tools[0];
     expect(enrich.inputSchema.properties.domain.type).toBe("string");
+    expect(enrich.inputSchema.properties.siren.type).toBe("string");
+    expect(enrich.inputSchema.properties.siret.type).toBe("string");
     expect(enrich.inputSchema.properties.payment_signature.type).toBe("string");
     expect(enrich.annotations.readOnlyHint).toBe(true);
+
+    const validate = body.result.tools[2];
+    expect(validate.inputSchema.properties.siret.type).toBe("string");
   });
 
   it("supports ping", async () => {
@@ -384,6 +389,40 @@ describe("tools/call: enrich_company", () => {
     expect(request.headers.get("PAYMENT-SIGNATURE")).toBe("c2lnbmF0dXJl");
   });
 
+  it("forwards a siret lookup and returns the establishment", async () => {
+    const mock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        siren: "383474814",
+        siret_siege: "38347481400100",
+        name: "AIRBUS",
+        establishment: {
+          siret: "38347481400015",
+          nic: "00015",
+          type_etablissement: "SIEGE",
+          adresse: "2 Rond-Point Dewoitine, 31700 Blagnac",
+          date_debut: "1991-10-18",
+          est_siege: true,
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", mock);
+
+    const response = await callTool("enrich_company", {
+      siret: "38347481400015",
+    });
+    const body = (await response.json()) as any;
+
+    expect(body.result.isError).toBeUndefined();
+    expect(body.result.structuredContent.establishment.siret).toBe(
+      "38347481400015",
+    );
+
+    const request = mock.mock.calls[0]?.[0] as Request;
+    expect(request.url).toBe(
+      "https://api.test/enrich?siret=38347481400015",
+    );
+  });
+
   it("rejects ambiguous or missing arguments without calling the API", async () => {
     const mock = vi.fn();
     vi.stubGlobal("fetch", mock);
@@ -391,6 +430,13 @@ describe("tools/call: enrich_company", () => {
     for (const args of [
       {},
       { domain: "airbus.com", siren: "383474814" },
+      { domain: "airbus.com", siret: "38347481400015" },
+      { siren: "383474814", siret: "38347481400015" },
+      {
+        domain: "airbus.com",
+        siren: "383474814",
+        siret: "38347481400015",
+      },
     ]) {
       const response = await callTool("enrich_company", args);
       const body = (await response.json()) as any;
@@ -526,6 +572,38 @@ describe("tools/call: validate_identifier", () => {
       valid: true,
       kind: "domain",
       domain: "airbus.com",
+    });
+  });
+
+  it("validates a siret through the free /validate route", async () => {
+    const mock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      expect(url).toBe("https://api.test/validate?siret=38347481400015");
+      return Promise.resolve(
+        jsonResponse({
+          valid: true,
+          kind: "siret",
+          siret: "38347481400015",
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", mock);
+
+    const response = await callTool("validate_identifier", {
+      siret: "38347481400015",
+    });
+    const body = (await response.json()) as any;
+
+    expect(body.result.isError).toBeUndefined();
+    expect(body.result.structuredContent).toMatchObject({
+      valid: true,
+      kind: "siret",
+      siret: "38347481400015",
     });
   });
 

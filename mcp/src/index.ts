@@ -10,9 +10,9 @@
  *
  * Endpoint: POST /mcp
  * Tools:
- *   - enrich_company(domain | siren, payment_signature?)
+ *   - enrich_company(domain | siren | siret, payment_signature?)
  *   - get_api_info()
- *   - validate_identifier(domain | siren)   (free, no payment)
+ *   - validate_identifier(domain | siren | siret)   (free, no payment)
  *
  * Dual-era MCP server: it serves both the stateless `2026-07-28` revision
  * (per-request `_meta` + `server/discover`) and the legacy `initialize`
@@ -67,12 +67,13 @@ const API_TIMEOUT_MS = 30_000;
 const USER_AGENT = "fr-company-enrichment-mcp/1.0";
 
 const INSTRUCTIONS =
-  "Use enrich_company with exactly one of `domain` (e.g. airbus.com) or `siren` " +
-  "(9 digits). The API is paid in USDC on Base via x402 v2: the first call " +
-  "returns a payment challenge, pay it with an x402 client, then call again " +
-  "with `payment_signature` set to the client's PAYMENT-SIGNATURE value. " +
-  "validate_identifier checks a domain or SIREN for free before you pay. " +
-  "get_api_info returns the price, network, asset, payTo address and links.";
+  "Use enrich_company with exactly one of `domain` (e.g. airbus.com), `siren` " +
+  "(9 digits) or `siret` (14 digits). The API is paid in USDC on Base via x402 " +
+  "v2: the first call returns a payment challenge, pay it with an x402 client, " +
+  "then call again with `payment_signature` set to the client's " +
+  "PAYMENT-SIGNATURE value. validate_identifier checks a domain, SIREN or SIRET " +
+  "for free before you pay. get_api_info returns the price, network, asset, " +
+  "payTo address and links.";
 
 type Json = Record<string, unknown>;
 type RpcId = string | number | null;
@@ -206,12 +207,13 @@ const TOOLS = [
     name: "enrich_company",
     title: "Enrich a French company",
     description:
-      "Enrich a French company by public domain name or by 9-digit SIREN. " +
-      "Returns legal identity (SIREN, SIRET, legal form, status), address, NAF " +
-      "activity, financials, officers, LEI and VAT number. Paid: 0.05 USDC on " +
-      "Base via x402. Without `payment_signature` the tool returns the x402 " +
-      "payment challenge instead of data; pay it with an x402 client and call " +
-      "again with the base64 PAYMENT-SIGNATURE value.",
+      "Enrich a French company by public domain name, 9-digit SIREN or " +
+      "14-digit SIRET. Returns legal identity (SIREN, SIRET, legal form, " +
+      "status), address, NAF activity, financials, officers, LEI and VAT " +
+      "number. Paid: 0.05 USDC on Base via x402. Without `payment_signature` " +
+      "the tool returns the x402 payment challenge instead of data; pay it " +
+      "with an x402 client and call again with the base64 PAYMENT-SIGNATURE " +
+      "value.",
     inputSchema: {
       type: "object",
       properties: {
@@ -225,6 +227,12 @@ const TOOLS = [
           pattern: "^[0-9]{9}$",
           description: "Nine-digit SIREN, e.g. 383474814.",
         },
+        siret: {
+          type: "string",
+          pattern: "^[0-9]{14}$",
+          description:
+            "Fourteen-digit SIRET (SIREN + NIC), e.g. 38347481400015. Adds establishment details to the response.",
+        },
         payment_signature: {
           type: "string",
           description:
@@ -232,7 +240,11 @@ const TOOLS = [
         },
       },
       additionalProperties: false,
-      anyOf: [{ required: ["domain"] }, { required: ["siren"] }],
+      anyOf: [
+        { required: ["domain"] },
+        { required: ["siren"] },
+        { required: ["siret"] },
+      ],
     },
     annotations: {
       readOnlyHint: true,
@@ -261,11 +273,12 @@ const TOOLS = [
   },
   {
     name: "validate_identifier",
-    title: "Validate a domain or SIREN before paying",
+    title: "Validate a domain, SIREN or SIRET before paying",
     description:
-      "Free check of a domain name or 9-digit SIREN: normalizes it and rejects " +
-      "IP addresses, internal hostnames and non-public TLDs. Use it before " +
-      "`enrich_company` so a malformed input never costs a paid call.",
+      "Free check of a domain name, 9-digit SIREN or 14-digit SIRET: " +
+      "normalizes it and rejects IP addresses, internal hostnames, non-public " +
+      "TLDs and placeholder numbers. Use it before `enrich_company` so a " +
+      "malformed input never costs a paid call.",
     inputSchema: {
       type: "object",
       properties: {
@@ -279,9 +292,18 @@ const TOOLS = [
           pattern: "^[0-9]{9}$",
           description: "Nine-digit SIREN to check, e.g. 383474814.",
         },
+        siret: {
+          type: "string",
+          pattern: "^[0-9]{14}$",
+          description: "Fourteen-digit SIRET to check, e.g. 38347481400015.",
+        },
       },
       additionalProperties: false,
-      anyOf: [{ required: ["domain"] }, { required: ["siren"] }],
+      anyOf: [
+        { required: ["domain"] },
+        { required: ["siren"] },
+        { required: ["siret"] },
+      ],
     },
     annotations: {
       readOnlyHint: true,
@@ -299,22 +321,29 @@ async function enrichTool(
 ): Promise<ToolResult> {
   const domain = typeof args.domain === "string" ? args.domain.trim() : "";
   const siren = typeof args.siren === "string" ? args.siren.trim() : "";
+  const siret = typeof args.siret === "string" ? args.siret.trim() : "";
   const signature =
     typeof args.payment_signature === "string"
       ? args.payment_signature.trim()
       : "";
 
-  if ((domain === "") === (siren === "")) {
+  const provided = [
+    domain === "" ? null : ["domain", domain],
+    siren === "" ? null : ["siren", siren],
+    siret === "" ? null : ["siret", siret],
+  ].filter((entry): entry is [string, string] => entry !== null);
+
+  if (provided.length !== 1) {
     return textResult(
-      "Provide exactly one of `domain` or `siren`.",
+      "Provide exactly one of `domain`, `siren` or `siret`.",
       { error: "invalid_arguments" },
       true,
     );
   }
 
   const params = new URLSearchParams();
-  if (domain !== "") params.set("domain", domain);
-  else params.set("siren", siren);
+  const [paramName, paramValue] = provided[0]!;
+  params.set(paramName, paramValue);
 
   let response: Response;
   try {
@@ -432,18 +461,25 @@ async function validateTool(
 ): Promise<ToolResult> {
   const domain = typeof args.domain === "string" ? args.domain.trim() : "";
   const siren = typeof args.siren === "string" ? args.siren.trim() : "";
+  const siret = typeof args.siret === "string" ? args.siret.trim() : "";
 
-  if ((domain === "") === (siren === "")) {
+  const provided = [
+    domain === "" ? null : ["domain", domain],
+    siren === "" ? null : ["siren", siren],
+    siret === "" ? null : ["siret", siret],
+  ].filter((entry): entry is [string, string] => entry !== null);
+
+  if (provided.length !== 1) {
     return textResult(
-      "Provide exactly one of `domain` or `siren`.",
+      "Provide exactly one of `domain`, `siren` or `siret`.",
       { error: "invalid_arguments" },
       true,
     );
   }
 
   const query = new URLSearchParams();
-  if (domain !== "") query.set("domain", domain);
-  else query.set("siren", siren);
+  const [paramName, paramValue] = provided[0]!;
+  query.set(paramName, paramValue);
 
   const response = await fetchApi(env, `/validate?${query}`, {}, clientIp);
   const body = await readJson(response);
@@ -860,7 +896,7 @@ function serverCard(c: Context<{ Bindings: Env }>) {
     title: SERVER_TITLE,
     version: VERSION,
     description:
-      "Enrich French companies by domain or SIREN (legal identity, financials, officers, LEI, VAT). Paid per call in USDC on Base via x402.",
+      "Enrich French companies by domain, SIREN or SIRET (legal identity, financials, officers, LEI, VAT). Paid per call in USDC on Base via x402.",
     protocolVersion: LATEST_PROTOCOL_VERSION,
     protocolVersions: SUPPORTED_PROTOCOL_VERSIONS,
     transport: {

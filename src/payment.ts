@@ -129,10 +129,10 @@ export function buildRoutes(network: NetworkId, price: string, mcpUrl?: string) 
         },
       ],
       description:
-        "French company enrichment by domain or SIREN: legal identity, address, activity, financials, officers, LEI and VAT.",
+        "French company enrichment by domain, SIREN or SIRET: legal identity, address, activity, financials, officers, LEI and VAT.",
       mimeType: "application/json",
       serviceName: "French Company Enrichment",
-      tags: ["company-data", "france", "siren", "kyc", "enrichment"],
+      tags: ["company-data", "france", "siren", "siret", "kyc", "enrichment"],
       // Bazaar discovery metadata (x402 v2 extension). Agents and directories
       // read it to build a valid call before paying; the CDP Bazaar validator
       // requires it. Text stays descriptive: it is screened for anything that
@@ -144,12 +144,17 @@ export function buildRoutes(network: NetworkId, price: string, mcpUrl?: string) 
             domain: {
               type: "string",
               description:
-                "Public domain name to look up, for example airbus.com. Provide domain or siren.",
+                "Public domain name to look up, for example airbus.com. Provide exactly one of domain, siren or siret.",
             },
             siren: {
               type: "string",
               description:
-                "9-digit French company identifier (SIREN), for example 552081317. Provide domain or siren.",
+                "9-digit French company identifier (SIREN), for example 552081317. Provide exactly one of domain, siren or siret.",
+            },
+            siret: {
+              type: "string",
+              description:
+                "14-digit French establishment identifier (SIRET = SIREN + NIC), for example 38347481400015. Returns the company plus establishment details. Provide exactly one of domain, siren or siret.",
             },
           },
         },
