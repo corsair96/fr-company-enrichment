@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.corsair96/fr-company-enrichment",
   "title": "French Company Enrichment",
-  "description": "Enrich French companies by domain, SIREN or SIRET: legal identity, address, financials, officers, LEI and VAT. Paid via x402.",
+  "description": "Enrich French companies by domain, SIREN or SIRET: legal, financial, officers, LEI and VAT data.",
   "repository": {
     "url": "https://github.com/corsair96/fr-company-enrichment",
     "source": "github"
