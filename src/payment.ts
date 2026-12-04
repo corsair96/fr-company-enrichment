@@ -77,6 +77,86 @@ export interface PaymentStack {
   init: () => Promise<void>;
 }
 
+/**
+ * Logs every call made to the facilitator.
+ *
+ * A 402 served without a payment payload never reaches the facilitator, so a
+ * logged call is exactly one of three things:
+ *   - `getSupported` — capability handshake, once per isolate (cold start);
+ *   - `verify`      — a client actually sent a payment signature;
+ *   - `settle`      — that payment was accepted and is being settled on-chain.
+ *
+ * Without this, a cold start and a real payment attempt look identical in the
+ * facilitator's dashboard, which makes "did anyone try to pay?" unanswerable.
+ */
+function instrumentFacilitator(client: HTTPFacilitatorClient): HTTPFacilitatorClient {
+  const log = (fields: Record<string, unknown>): void => {
+    console.log(JSON.stringify({ source: "facilitator", ...fields }));
+  };
+
+  const timed = async <T>(
+    op: string,
+    run: () => Promise<T>,
+    summarize: (result: T) => Record<string, unknown>,
+  ): Promise<T> => {
+    const startedAt = Date.now();
+    try {
+      const result = await run();
+      log({
+        level: "info",
+        op,
+        ok: true,
+        latency_ms: Date.now() - startedAt,
+        ...summarize(result),
+      });
+      return result;
+    } catch (error) {
+      log({
+        level: "error",
+        op,
+        ok: false,
+        latency_ms: Date.now() - startedAt,
+        error: error instanceof Error ? error.message : "unknown",
+      });
+      throw error;
+    }
+  };
+
+  const supported = client.getSupported.bind(client);
+  const verify = client.verify.bind(client);
+  const settle = client.settle.bind(client);
+
+  client.getSupported = () =>
+    timed("getSupported", supported, (result) => ({
+      kinds: Array.isArray(result.kinds) ? result.kinds.length : 0,
+    }));
+
+  client.verify = (paymentPayload, paymentRequirements) =>
+    timed(
+      "verify",
+      () => verify(paymentPayload, paymentRequirements),
+      (result) => ({
+        valid: result.isValid,
+        reason: result.invalidReason ?? null,
+        payer: result.payer ?? null,
+      }),
+    );
+
+  client.settle = (paymentPayload, paymentRequirements) =>
+    timed(
+      "settle",
+      () => settle(paymentPayload, paymentRequirements),
+      (result) => ({
+        success: result.success,
+        transaction: result.transaction ?? null,
+        reason: result.errorReason ?? null,
+        payer: result.payer ?? null,
+      }),
+    );
+
+  return client;
+}
+
 const stacks = new Map<string, PaymentStack>();
 
 /**
@@ -187,11 +267,13 @@ export function getPaymentStack(
   const existing = stacks.get(key);
   if (existing) return existing;
 
-  const facilitator = new HTTPFacilitatorClient({
-    url,
-    // Default is 90s, far longer than a request should ever wait.
-    timeoutMs: 15_000,
-  });
+  const facilitator = instrumentFacilitator(
+    new HTTPFacilitatorClient({
+      url,
+      // Default is 90s, far longer than a request should ever wait.
+      timeoutMs: 15_000,
+    }),
+  );
   const resourceServer = new x402ResourceServer(facilitator)
     .register(network, new ExactEvmScheme())
     // Fills `bazaar.info.input.method` from the request, which the CDP
