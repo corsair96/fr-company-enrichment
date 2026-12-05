@@ -4,7 +4,7 @@ Enrich a French company from its **domain name**, **SIREN**, or **SIRET**.
 Returns legal identity, address, activity, financials, officers, LEI and VAT
 number as JSON.
 
-Paid per call: **0.05 USDC on Base via x402** — no account, no API key, no
+Paid per call: **0.02 USDC on Base via x402** — no account, no API key, no
 signup. Designed so that an autonomous AI agent can discover, pay and call it
 without a human in the loop.
 
@@ -24,6 +24,10 @@ edge cases.
 
 This service does it in one deterministic call, settles the payment on-chain
 before returning anything, and caches the result for 24 hours.
+
+**No result, no charge.** The company is resolved through SIRENE *before*
+settlement: a well-formed query that matches no French company returns `404`
+without ever taking payment.
 
 **No LLM.** Zero inference calls. Every request is a deterministic
 `fetch → parse → map → score` pipeline, which makes the output reproducible and
@@ -63,12 +67,13 @@ Exactly one parameter, per request:
 | Parameter | Format | Example |
 |---|---|---|
 | `domain` | Public domain name. IPs, `localhost` and internal hosts are rejected. | `airbus.com` |
-| `siren` | 9 digits | `383474814` |
-| `siret` | 14 digits (SIREN + NIC) | `38347481400015` |
+| `siren` | 9 digits, valid Luhn checksum | `383474814` |
+| `siret` | 14 digits (SIREN + NIC), valid Luhn checksum | `38347481400100` |
 
 `domain` requires a live lookup to resolve the company, so a domain that matches
-no French company returns `404`. Malformed input returns `400` **before**
-payment, so it is never charged.
+no French company returns `404`. Malformed input and invalid checksums return
+`400` **before** payment, so they are never charged. A well-formed query with no
+match is resolved before settlement and returns `404` **without** being charged.
 
 ### Response
 
@@ -100,8 +105,8 @@ payment, so it is never charged.
     "vat_number": "FR89383474814"
   },
   "establishment": {
-    "siret": "38347481400015",
-    "nic": "00015",
+    "siret": "38347481400100",
+    "nic": "00100",
     "type_etablissement": "SIEGE",
     "adresse": "2 Rond-Point Dewoitine, 31700 Blagnac",
     "date_debut": "1991-10-18",
@@ -125,7 +130,7 @@ payment, so it is never charged.
 | Protocol | x402 v2, `exact` scheme |
 | Network | Base mainnet (`eip155:8453`) |
 | Asset | USDC (`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`) |
-| Price | `50000` atomic = 0.05 USDC |
+| Price | `20000` atomic = 0.02 USDC |
 | `payTo` | `0x5C153d500a2b781fc235cc2Bd91F148b16957166` |
 | Flow | `upfront` — settled before the handler runs |
 | Facilitator | `https://facilitator.payai.network` |
@@ -135,11 +140,17 @@ The endpoint uses the **upfront** flow: the facilitator must confirm
 `PAYMENT-RESPONSE` header carries the base64 settlement receipt (transaction
 hash included).
 
+The company is resolved through SIRENE before settlement, so a well-formed
+query that matches no company returns `404` without a payment attempt ever
+reaching the facilitator. **No result, no charge.**
+
 Free endpoints, safe to call without payment:
 
 - `GET /` — service root (links and ownership proof)
 - `GET /health`
-- `GET /validate?domain=…` / `?siren=…` / `?siret=…` — input check before paying
+- `GET /validate?domain=…` / `?siren=…` / `?siret=…` — free preflight: format,
+  Luhn checksum and a real SIRENE existence check (an identity preview when the
+  company exists, `404` when it does not)
 - `GET /.well-known/x402.json` — x402 discovery manifest
 - `GET /openapi.json`, `GET /llms.txt`, `GET /agent.json`
 
@@ -157,7 +168,7 @@ Tools:
 | Tool | Purpose |
 |---|---|
 | `enrich_company` | Enrich by `domain`, `siren` or `siret`. Accepts an optional `payment_signature`. |
-| `validate_identifier` | Free check that an identifier is acceptable before paying. |
+| `validate_identifier` | Free preflight: format, Luhn checksum and a real SIRENE existence check before paying. |
 | `get_api_info` | Price, network, asset, `payTo`, sources and links. |
 
 It is a **dual-era** server: modern clients (revision `2026-07-28`) use

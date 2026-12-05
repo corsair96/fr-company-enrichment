@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { normalizeDomain, normalizeSiren, normalizeSiret, parseEnrichQuery } from "../src/validate";
+import {
+  isValidSiren,
+  isValidSiret,
+  normalizeDomain,
+  normalizeSiren,
+  normalizeSiret,
+  parseEnrichQuery,
+  passesLuhn,
+} from "../src/validate";
 
 describe("normalizeDomain", () => {
   it("accepts bare public domains", () => {
@@ -60,17 +68,22 @@ describe("normalizeDomain", () => {
 
 describe("normalizeSiren", () => {
   it("accepts nine digits, with or without separators", () => {
-    expect(normalizeSiren("812345678")).toBe("812345678");
-    expect(normalizeSiren("812 345 678")).toBe("812345678");
+    expect(normalizeSiren("552081317")).toBe("552081317");
+    expect(normalizeSiren("552 081 317")).toBe("552081317");
   });
 
   it("rejects anything else", () => {
-    expect(normalizeSiren("81234567")).toBeNull();
-    expect(normalizeSiren("8123456789")).toBeNull();
-    expect(normalizeSiren("81234567a")).toBeNull();
+    expect(normalizeSiren("55208131")).toBeNull();
+    expect(normalizeSiren("5520813170")).toBeNull();
+    expect(normalizeSiren("55208131a")).toBeNull();
     expect(normalizeSiren("")).toBeNull();
     expect(normalizeSiren("000000000")).toBeNull();
     expect(normalizeSiren("999 999 999")).toBeNull();
+  });
+
+  it("rejects a number with an invalid Luhn checksum", () => {
+    expect(normalizeSiren("123456789")).toBeNull();
+    expect(normalizeSiren("812345678")).toBeNull();
   });
 });
 
@@ -87,6 +100,25 @@ describe("normalizeSiret", () => {
     expect(normalizeSiret("")).toBeNull();
     expect(normalizeSiret("00000000000000")).toBeNull();
     expect(normalizeSiret("99999999999999")).toBeNull();
+  });
+
+  it("rejects a SIRET with an invalid Luhn checksum", () => {
+    expect(normalizeSiret("38347481400015")).toBeNull();
+  });
+});
+
+describe("Luhn checksums", () => {
+  it("recognises valid SIREN and SIRET values", () => {
+    expect(passesLuhn("383474814")).toBe(true);
+    expect(passesLuhn("38347481400100")).toBe(true);
+    expect(isValidSiren("552081317")).toBe(true);
+    expect(isValidSiret("38347481400100")).toBe(true);
+  });
+
+  it("rejects values with a bad checksum", () => {
+    expect(passesLuhn("123456789")).toBe(false);
+    expect(isValidSiren("123456789")).toBe(false);
+    expect(isValidSiret("38347481400015")).toBe(false);
   });
 });
 
@@ -123,6 +155,11 @@ describe("parseEnrichQuery", () => {
     expect(parseEnrichQuery({ domain: "127.0.0.1" }).ok).toBe(false);
     expect(parseEnrichQuery({ siren: "12" }).ok).toBe(false);
     expect(parseEnrichQuery({ siret: "123" }).ok).toBe(false);
+  });
+
+  it("rejects checksum-invalid SIREN and SIRET values", () => {
+    expect(parseEnrichQuery({ siren: "123456789" }).ok).toBe(false);
+    expect(parseEnrichQuery({ siret: "38347481400015" }).ok).toBe(false);
   });
 
   it("rejects repeated parameters", () => {

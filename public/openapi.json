@@ -4,7 +4,7 @@
     "title": "French Company Enrichment API",
     "version": "1.0.0",
     "summary": "Enrich a French company by domain or SIREN, paid per call in USDC on Base via x402.",
-    "description": "Returns legal identity (SIREN, SIRET, legal form, status), address, NAF activity, financials, officers, LEI and VAT number for French companies.\n\nThree paid query modes: **domain** (best-match search), **SIREN** (exact), and **SIRET** (exact, with establishment details). The paid endpoint uses **x402 v2** on Base mainnet with the **upfront** settlement flow: the facilitator settles the USDC payment *before* the handler runs, so no data is served before settlement. Input validation and rate limiting run before the payment middleware, so malformed requests are never charged.\n\nPayment: 0.05 USDC (`50000` base units, 6 decimals), asset `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`, `payTo` `0x5C153d500a2b781fc235cc2Bd91F148b16957166`, network `eip155:8453`.\n\nAn MCP server is available at `https://fr-company-enrichment-mcp.apiforge.workers.dev/mcp`.",
+    "description": "Returns legal identity (SIREN, SIRET, legal form, status), address, NAF activity, financials, officers, LEI and VAT number for French companies.\n\nThree paid query modes: **domain** (best-match search), **SIREN** (exact), and **SIRET** (exact, with establishment details). The paid endpoint uses **x402 v2** on Base mainnet with the **upfront** settlement flow: the facilitator settles the USDC payment *before* the handler runs, so no data is served before settlement. Input validation (including Luhn checksums) and rate limiting run before the payment middleware, so malformed requests are never charged. A well-formed query that matches no company is resolved through SIRENE before settlement and returns 404 without charge: **no result, no charge**.\n\nPayment: 0.02 USDC (`20000` base units, 6 decimals), asset `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`, `payTo` `0x5C153d500a2b781fc235cc2Bd91F148b16957166`, network `eip155:8453`.\n\nAn MCP server is available at `https://fr-company-enrichment-mcp.apiforge.workers.dev/mcp`.",
     "contact": {
       "name": "French Company Enrichment",
       "url": "https://fr-company-enrichment.apiforge.workers.dev"
@@ -78,12 +78,12 @@
             "name": "siret",
             "in": "query",
             "required": false,
-            "description": "Fourteen-digit SIRET (9-digit SIREN + 5-digit NIC). Placeholders are rejected.",
+            "description": "Fourteen-digit SIRET (9-digit SIREN + 5-digit NIC) with a valid Luhn checksum. Placeholders are rejected.",
             "schema": {
               "type": "string",
               "pattern": "^[0-9]{14}$",
               "examples": [
-                "38347481400015"
+                "38347481400100"
               ]
             }
           }
@@ -143,8 +143,8 @@
                     "ics": "383474814"
                   },
                   "establishment": {
-                    "siret": "38347481400015",
-                    "nic": "00015",
+                    "siret": "38347481400100",
+                    "nic": "00100",
                     "type_etablissement": "SIEGE",
                     "adresse": "2 Rond-Point Dewoitine, 31700 Blagnac",
                     "date_debut": "1991-10-18",
@@ -284,7 +284,7 @@
           "network": "eip155:8453",
           "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           "assetSymbol": "USDC",
-          "amount": "50000",
+          "amount": "20000",
           "decimals": 6,
           "payTo": "0x5C153d500a2b781fc235cc2Bd91F148b16957166",
           "facilitator": "https://facilitator.payai.network",
@@ -410,8 +410,8 @@
           "discovery"
         ],
         "operationId": "validateInput",
-        "summary": "Validate a domain or SIREN before paying",
-        "description": "Free, deterministic check that normalizes the identifier and rejects IP addresses, internal hostnames, non-public TLDs, and invalid SIRET placeholders. No outbound request is made.",
+        "summary": "Validate and resolve a domain, SIREN or SIRET before paying",
+        "description": "Free preflight: normalizes the identifier, rejects IP addresses, internal hostnames, non-public TLDs and placeholders, enforces the SIREN/SIRET Luhn checksum, then performs a real SIRENE lookup. Returns 200 with an identity preview when the company exists, 404 when it does not (do not pay), and 503 when the registry is unavailable.",
         "parameters": [
           {
             "name": "domain",
@@ -430,7 +430,7 @@
               "type": "string",
               "pattern": "^[0-9]{9}$"
             },
-            "description": "Nine-digit SIREN, e.g. 383474814."
+            "description": "Nine-digit SIREN with a valid Luhn checksum, e.g. 383474814."
           },
           {
             "name": "siret",
@@ -440,7 +440,7 @@
               "type": "string",
               "pattern": "^[0-9]{14}$"
             },
-            "description": "Fourteen-digit SIRET (SIREN + NIC), e.g. 38347481400015."
+            "description": "Fourteen-digit SIRET (SIREN + NIC) with a valid Luhn checksum, e.g. 38347481400100."
           }
         ],
         "responses": {
@@ -452,10 +452,15 @@
                   "type": "object",
                   "required": [
                     "valid",
-                    "kind"
+                    "kind",
+                    "exists"
                   ],
                   "properties": {
                     "valid": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "exists": {
                       "type": "boolean",
                       "const": true
                     },
@@ -472,6 +477,45 @@
                     },
                     "siren": {
                       "type": "string"
+                    },
+                    "siret": {
+                      "type": "string"
+                    },
+                    "preview": {
+                      "type": "object",
+                      "description": "Minimal identity preview so the caller can confirm the right company before paying.",
+                      "required": [
+                        "siren",
+                        "name"
+                      ],
+                      "properties": {
+                        "siren": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "legal_form": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "active",
+                            "ceased",
+                            "unknown"
+                          ]
+                        },
+                        "siret_siege": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
                     }
                   }
                 }
@@ -506,8 +550,85 @@
               }
             }
           },
+          "404": {
+            "description": "The identifier is well-formed but no company matches. No payment is taken.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "valid",
+                    "exists",
+                    "error"
+                  ],
+                  "properties": {
+                    "valid": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "exists": {
+                      "type": "boolean",
+                      "const": false
+                    },
+                    "error": {
+                      "type": "string",
+                      "const": "company_not_found"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "domain",
+                        "siren",
+                        "siret"
+                      ]
+                    },
+                    "domain": {
+                      "type": "string"
+                    },
+                    "siren": {
+                      "type": "string"
+                    },
+                    "siret": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "429": {
             "description": "Rate limited."
+          },
+          "503": {
+            "description": "The SIRENE registry is unavailable; retry later. No payment is taken.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "valid",
+                    "exists",
+                    "error"
+                  ],
+                  "properties": {
+                    "valid": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "exists": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "error": {
+                      "type": "string",
+                      "const": "upstream_unavailable"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -925,7 +1046,7 @@
           },
           "amount": {
             "type": "string",
-            "const": "50000"
+            "const": "20000"
           },
           "asset": {
             "type": "string",

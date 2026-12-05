@@ -167,14 +167,54 @@ export function domainQueries(domain: string): {
   return { stem: cleaned || label, queries: [...queries] };
 }
 
+/**
+ * The public API enforces roughly 7 requests/second per IP. Workers share
+ * egress IPs with other services, so an occasional `429` or transient `5xx` is
+ * expected: retry twice with a short jittered delay instead of failing a paid
+ * request on a burst.
+ */
+const RETRY_MAX_ATTEMPTS = 3;
+const RETRY_BASE_MS = 300;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryable(error: unknown): boolean {
+  if (!(error instanceof HttpFailure)) return false;
+  if (error.reason === "timeout" || error.reason === "network_error") return true;
+  return error.reason === "http_error" && /^(429|5\d\d)$/.test(error.message);
+}
+
+async function fetchJsonWithRetry(url: string): Promise<unknown> {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= RETRY_MAX_ATTEMPTS; attempt++) {
+    try {
+      return await fetchJson(url, { allowedHosts: ALLOWED_HOSTS });
+    } catch (error) {
+      lastError = error;
+      if (!isRetryable(error) || attempt === RETRY_MAX_ATTEMPTS) throw error;
+
+      // Honor `Retry-After` when the API provides it; never wait more than 1s
+      // per retry so a paid request still answers quickly.
+      const requested =
+        error instanceof HttpFailure && error.retryAfterMs !== undefined
+          ? error.retryAfterMs
+          : RETRY_BASE_MS * attempt;
+      await sleep(Math.min(requested, 1_000) + Math.random() * 150);
+    }
+  }
+
+  throw lastError;
+}
+
 async function searchCompanies(query: string): Promise<Json[]> {
   const url = new URL(BASE_URL);
   url.searchParams.set("q", query);
   url.searchParams.set("per_page", String(PER_PAGE));
 
-  const payload = await fetchJson(url.toString(), {
-    allowedHosts: ALLOWED_HOSTS,
-  });
+  const payload = await fetchJsonWithRetry(url.toString());
 
   const list = Array.isArray(payload) ? payload : asObject(payload)?.results;
   if (!Array.isArray(list)) {
@@ -403,19 +443,31 @@ function better(
 }
 
 /**
- * Maps a raw SIRENE establishment entry to our SiretEstablishment shape.
+ * Maps a raw SIRENE establishment entry (from `matching_etablissements` or the
+ * legacy SIRET search) to our SiretEstablishment shape.
  */
 function mapEstablishment(raw: Json, siret: string) {
   const siege = asObject(raw.siege) ?? {};
+  const nic =
+    asString(raw.nic) ?? asString(siege.nic) ?? siret.slice(9, 14);
+  const estSiege =
+    typeof raw.est_siege === "boolean"
+      ? raw.est_siege
+      : asString(raw.nic) === "00000" ||
+        asString(raw.nic_siege) === asString(raw.nic);
+
   return {
     siret,
-    nic: asString(raw.nic) ?? asString(siege.nic),
+    nic,
     type_etablissement:
       asString(raw.type_etablissement) ??
-      (asString(raw.nic) === "00000" ? "SIEGE" : "IMPLEMENTATION"),
-    adresse: formatStreet(siege),
-    date_debut: toIsoDate(raw.date_debut) ?? toIsoDate(raw.date_creation),
-    est_siege: asString(raw.nic) === "00000" || asString(raw.nic_siege) === asString(raw.nic),
+      (estSiege ? "SIEGE" : "IMPLEMENTATION"),
+    adresse: formatStreet(raw) ?? formatStreet(siege),
+    date_debut:
+      toIsoDate(raw.date_debut) ??
+      toIsoDate(raw.date_debut_activite) ??
+      toIsoDate(raw.date_creation),
+    est_siege: estSiege,
   };
 }
 
@@ -436,9 +488,28 @@ export async function fetchSirene(
     // ——— SIRET branch ———
     if (query.kind === "siret") {
       const siretResults = await searchCompanies(query.siret);
-      const exactSiret = siretResults.find(
-        (entry) => asString(entry.siret) === query.siret,
-      );
+
+      // The search response carries the company, not a top-level `siret`.
+      // The queried establishment lives in `matching_etablissements`, while
+      // older responses may expose it at the top level.
+      let exactSiret: Json | null = null;
+      for (const entry of siretResults) {
+        if (asString(entry.siret) === query.siret) {
+          exactSiret = entry;
+          break;
+        }
+        const establishments = Array.isArray(entry.matching_etablissements)
+          ? entry.matching_etablissements.map(asObject)
+          : [];
+        const match = establishments.find(
+          (candidate) =>
+            candidate !== null && asString(candidate.siret) === query.siret,
+        );
+        if (match) {
+          exactSiret = match;
+          break;
+        }
+      }
 
       if (!exactSiret) {
         return { ok: true, data: { company: null } };
@@ -510,6 +581,15 @@ export async function fetchSirene(
   } catch (error) {
     const reason: SourceFailureReason =
       error instanceof HttpFailure ? error.reason : "invalid_response";
+    // Transport-level diagnostics only: no URL, no payload, no stack trace.
+    console.log(
+      JSON.stringify({
+        source: "sirene",
+        ok: false,
+        reason,
+        error: error instanceof Error ? error.message : "unknown",
+      }),
+    );
     return { ok: false, reason };
   }
 }

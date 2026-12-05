@@ -6,10 +6,10 @@
  * Usage:
  *   WALLET_PRIVATE_KEY=0x... npx tsx examples/client.ts airbus.com
  *   WALLET_PRIVATE_KEY=0x... npx tsx examples/client.ts 552081317
- *   WALLET_PRIVATE_KEY=0x... npx tsx examples/client.ts 38347481400015
+ *   WALLET_PRIVATE_KEY=0x... npx tsx examples/client.ts 38347481400100
  *
  * The identifier is auto-detected: a domain, a 9-digit SIREN, or a 14-digit
- * SIRET. The wallet pays 0.05 USDC on Base for the call.
+ * SIRET. The wallet pays 0.02 USDC on Base for the call.
  */
 
 import { wrapFetchWithPaymentFromConfig } from "@x402/fetch";
@@ -61,7 +61,7 @@ async function main(): Promise<void> {
     ],
   });
 
-  console.log(`Paying 0.05 USDC on Base for ${kind}=${input} ...`);
+  console.log(`Paying 0.02 USDC on Base for ${kind}=${input} ...`);
   const response = await payFetch(url);
 
   if (!response.ok) {

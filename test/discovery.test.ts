@@ -24,7 +24,7 @@ describe("public/llms.txt", () => {
     expect(llms).toContain("PAYMENT-REQUIRED");
     expect(llms).toContain("PAYMENT-SIGNATURE");
     expect(llms).toContain("eip155:8453");
-    expect(llms).toContain("0.05 USDC");
+    expect(llms).toContain("0.02 USDC");
     expect(llms).toContain("/mcp");
     expect(llms).toContain("/openapi.json");
   });
@@ -58,13 +58,13 @@ describe("public/openapi.json", () => {
     expect(payment.protocol).toBe("x402");
     expect(payment.network).toBe("eip155:8453");
     expect(payment.payTo).toBe(PAY_TO);
-    expect(payment.amount).toBe("50000");
+    expect(payment.amount).toBe("20000");
     expect(payment.decimals).toBe(6);
     expect(payment.asset).toBe(
       "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
     );
     expect(payment.flow).toBe("upfront");
-    expect(PRICE).toBe("$0.05");
+    expect(PRICE).toBe("$0.02");
   });
 
   it("declares the response and payment schemas", () => {

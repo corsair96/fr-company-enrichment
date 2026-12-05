@@ -28,12 +28,32 @@ const BLOCKED_SUFFIXES = [
 
 export class HttpFailure extends Error {
   readonly reason: SourceFailureReason;
+  /** Delay requested by an upstream `Retry-After` header, in milliseconds. */
+  retryAfterMs?: number;
 
   constructor(reason: SourceFailureReason, message?: string) {
     super(message ?? reason);
     this.name = "HttpFailure";
     this.reason = reason;
   }
+}
+
+/** Parses `Retry-After` (delta-seconds or HTTP date), capped to 5s. */
+function parseRetryAfter(response: Response): number | undefined {
+  const raw = response.headers.get("retry-after");
+  if (!raw) return undefined;
+
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(seconds * 1_000, 5_000);
+  }
+
+  const date = Date.parse(raw);
+  if (!Number.isNaN(date)) {
+    return Math.min(Math.max(0, date - Date.now()), 5_000);
+  }
+
+  return undefined;
 }
 
 export interface FetchOptions {
@@ -172,7 +192,9 @@ export async function fetchText(
 
       if (!response.ok) {
         if (response.status === 404) throw new HttpFailure("not_found");
-        throw new HttpFailure("http_error", String(response.status));
+        const failure = new HttpFailure("http_error", String(response.status));
+        failure.retryAfterMs = parseRetryAfter(response);
+        throw failure;
       }
 
       try {

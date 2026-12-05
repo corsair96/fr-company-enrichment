@@ -2,10 +2,12 @@
  * French Company Enrichment — x402 paid endpoint.
  *
  * Request lifecycle for `GET /enrich`:
- *   rate limit → validate input → cache lookup → x402 settle (upfront flow)
- *   → fetch sources → aggregate → respond
+ *   rate limit → validate input → cache lookup → existence check (SIRENE)
+ *   → x402 settle (upfront flow) → enrich → aggregate → respond
  *
- * Nothing is served before the facilitator confirms settlement.
+ * Nothing is served before the facilitator confirms settlement, and a query
+ * that matches no company is answered `404` *before* settlement ("no result,
+ * no charge").
  */
 
 import { decodePaymentResponseHeader } from "@x402/core/http";
@@ -21,7 +23,11 @@ import {
   resolveNetwork,
   wireAccepts,
 } from "./payment";
-import { enrichCompany } from "./pipeline";
+import {
+  completeEnrichment,
+  type ResolvedCompany,
+} from "./pipeline";
+import { lookupExistence } from "./existence";
 import type {
   CachedEnrichment,
   EnrichQuery,
@@ -45,6 +51,7 @@ type AppEnv = {
   Variables: {
     query?: EnrichQuery;
     cached?: CachedEnrichment | null;
+    resolved?: ResolvedCompany;
   };
 };
 
@@ -211,6 +218,39 @@ app.use("/enrich", async (c, next) => {
 });
 
 /* -------------------------------------------------------------------------- */
+/* Existence check (before settlement: "no result, no charge")                */
+/* -------------------------------------------------------------------------- */
+
+app.use("/enrich", async (c, next) => {
+  // Without a payment attempt there is nothing to settle, so the 402 challenge
+  // is answered without spending an upstream call. A cache hit already proves
+  // existence and is served as before.
+  const attemptingPayment = Boolean(
+    c.req.header("payment-signature") ?? c.req.header("x-payment"),
+  );
+  if (!attemptingPayment || c.get("cached")) {
+    await next();
+    return;
+  }
+
+  const query = c.get("query");
+  if (!query) {
+    await next();
+    return;
+  }
+
+  const resolved = await lookupExistence(c.env.ENRICH_CACHE, query);
+  if (!resolved.ok) {
+    // 404 (no such company) or 503 (SIRENE down): returned without contacting
+    // the facilitator, so the caller is never charged.
+    return c.json(resolved.body, resolved.status);
+  }
+
+  c.set("resolved", resolved);
+  await next();
+});
+
+/* -------------------------------------------------------------------------- */
 /* x402 middleware                                                            */
 /* -------------------------------------------------------------------------- */
 
@@ -261,15 +301,18 @@ app.get("/enrich", async (c) => {
     );
   }
 
-  const outcome = await enrichCompany(c.env, query);
-
-  if (!outcome.ok) {
-    return c.json(outcome.body, outcome.status);
+  const resolved = c.get("resolved");
+  if (!resolved) {
+    // Any request that reaches the handler carries a payment signature, so the
+    // pre-settlement middleware must have resolved the company.
+    return c.json({ error: "internal_error" }, 500);
   }
 
-  waitUntil(c, writeCache(c.env.ENRICH_CACHE, query, outcome.result));
+  const result = await completeEnrichment(c.env, query, resolved);
 
-  return c.json(outcome.result, 200);
+  waitUntil(c, writeCache(c.env.ENRICH_CACHE, query, result));
+
+  return c.json(result, 200);
 });
 
 /* -------------------------------------------------------------------------- */
@@ -296,9 +339,11 @@ app.get("/", (c) => {
   });
 });
 
-// Free input check: lets agents validate a domain, SIREN or SIRET before paying. No
-// outbound request, so it is cheap and safe to expose.
-app.get("/validate", (c) => {
+// Free preflight: format + checksum, then a real SIRENE lookup so an agent can
+// confirm the company exists before paying. This is also the "no result, no
+// charge" guarantee in miniature: a 404 here is exactly the 404 the paid route
+// returns without settling.
+app.get("/validate", async (c) => {
   const parsed = parseEnrichQuery({
     domain: c.req.queries("domain"),
     siren: c.req.queries("siren"),
@@ -309,7 +354,48 @@ app.get("/validate", (c) => {
     return c.json({ valid: false, error: "invalid_input", detail: parsed.detail }, 400);
   }
 
-  return c.json({ valid: true, ...parsed.query });
+  const lookup = await lookupExistence(c.env.ENRICH_CACHE, parsed.query);
+
+  if (!lookup.ok && lookup.status === 503) {
+    return c.json(
+      {
+        valid: true,
+        exists: null,
+        ...parsed.query,
+        error: "upstream_unavailable",
+      },
+      503,
+    );
+  }
+
+  if (!lookup.ok) {
+    return c.json(
+      {
+        valid: true,
+        exists: false,
+        ...parsed.query,
+        error: "company_not_found",
+      },
+      404,
+    );
+  }
+
+  const company = lookup.company;
+
+  return c.json({
+    valid: true,
+    exists: true,
+    ...parsed.query,
+    // Small identity preview: enough to confirm the right company before
+    // paying, without giving away the full paid enrichment.
+    preview: {
+      siren: company.siren,
+      name: company.name,
+      legal_form: company.legal_form,
+      status: company.status,
+      siret_siege: company.siret_siege,
+    },
+  });
 });
 
 app.get("/health", (c) =>
@@ -322,7 +408,7 @@ function x402Manifest(c: Context<AppEnv>) {
   const mcp = c.env.MCP_URL ?? DEFAULT_MCP_URL;
   const network = resolveNetwork(c.env.NETWORK);
   const price = priceFromAtomic(c.env.PRICE_USDC);
-  const atomic = c.env.PRICE_USDC?.trim() || "50000";
+  const atomic = c.env.PRICE_USDC?.trim() || "20000";
   const accepts = wireAccepts(network, atomic, mcp);
 
   return {

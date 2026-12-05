@@ -26,8 +26,8 @@ import type { MiddlewareHandler } from "hono";
 /** Public receiving address. Hardcoded on purpose: it must never be misconfigured. */
 export const PAY_TO = "0x5C153d500a2b781fc235cc2Bd91F148b16957166";
 
-/** 0.05 USDC (6 decimals → 50000 base units). */
-export const PRICE = "$0.05";
+/** 0.02 USDC (6 decimals → 20000 base units). */
+export const PRICE = "$0.02";
 
 /** USDC on Base mainnet (6 decimals). Public, like `PAY_TO`. */
 export const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -37,7 +37,7 @@ const USDC_DECIMALS = 6;
 
 /**
  * Converts an atomic USDC amount (as stored in `PRICE_USDC`) to an x402 price.
- * `50000` → `$0.05`.
+ * `20000` → `$0.02`.
  */
 export function priceFromAtomic(raw: string | undefined): string {
   const amount = Number(raw ?? "");
@@ -234,7 +234,7 @@ export function buildRoutes(network: NetworkId, price: string, mcpUrl?: string) 
             siret: {
               type: "string",
               description:
-                "14-digit French establishment identifier (SIRET = SIREN + NIC), for example 38347481400015. Returns the company plus establishment details. Provide exactly one of domain, siren or siret.",
+                "14-digit French establishment identifier (SIRET = SIREN + NIC), for example 38347481400100. Returns the company plus establishment details. Provide exactly one of domain, siren or siret.",
             },
           },
         },

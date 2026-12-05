@@ -14,7 +14,7 @@
 
   "vars": {
     "FACILITATOR_URL": "https://facilitator.payai.network",
-    "PRICE_USDC": "50000",
+    "PRICE_USDC": "20000",
     "NETWORK": "base",
     "MCP_URL": "https://fr-company-enrichment-mcp.apiforge.workers.dev/mcp",
     "AGENT_TOOLS_VERIFY": "atc_vop6pHPsdOF4JGQawfSZSZ5Wnj05PVeI",

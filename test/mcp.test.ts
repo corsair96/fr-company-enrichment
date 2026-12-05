@@ -321,7 +321,7 @@ describe("tools/call: enrich_company", () => {
         {
           scheme: "exact",
           network: "eip155:8453",
-          amount: "50000",
+          amount: "20000",
           asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
           payTo: "0x5C153d500a2b781fc235cc2Bd91F148b16957166",
           maxTimeoutSeconds: 60,
@@ -359,7 +359,7 @@ describe("tools/call: enrich_company", () => {
       "eip155:8453",
     );
     expect(result.content[0].text).toContain("Payment required");
-    expect(result.content[0].text).toContain("0.05 USDC");
+    expect(result.content[0].text).toContain("0.02 USDC");
   });
 
   it("returns the enrichment and forwards the payment signature", async () => {
@@ -396,7 +396,7 @@ describe("tools/call: enrich_company", () => {
         siret_siege: "38347481400100",
         name: "AIRBUS",
         establishment: {
-          siret: "38347481400015",
+          siret: "38347481400100",
           nic: "00015",
           type_etablissement: "SIEGE",
           adresse: "2 Rond-Point Dewoitine, 31700 Blagnac",
@@ -408,18 +408,18 @@ describe("tools/call: enrich_company", () => {
     vi.stubGlobal("fetch", mock);
 
     const response = await callTool("enrich_company", {
-      siret: "38347481400015",
+      siret: "38347481400100",
     });
     const body = (await response.json()) as any;
 
     expect(body.result.isError).toBeUndefined();
     expect(body.result.structuredContent.establishment.siret).toBe(
-      "38347481400015",
+      "38347481400100",
     );
 
     const request = mock.mock.calls[0]?.[0] as Request;
     expect(request.url).toBe(
-      "https://api.test/enrich?siret=38347481400015",
+      "https://api.test/enrich?siret=38347481400100",
     );
   });
 
@@ -430,12 +430,12 @@ describe("tools/call: enrich_company", () => {
     for (const args of [
       {},
       { domain: "airbus.com", siren: "383474814" },
-      { domain: "airbus.com", siret: "38347481400015" },
-      { siren: "383474814", siret: "38347481400015" },
+      { domain: "airbus.com", siret: "38347481400100" },
+      { siren: "383474814", siret: "38347481400100" },
       {
         domain: "airbus.com",
         siren: "383474814",
-        siret: "38347481400015",
+        siret: "38347481400100",
       },
     ]) {
       const response = await callTool("enrich_company", args);
@@ -523,7 +523,7 @@ describe("tools/call: get_api_info", () => {
           return Promise.resolve(
             jsonResponse({
               x402Version: "2",
-              services: [{ price: "$0.05", networkId: "eip155:8453" }],
+              services: [{ price: "$0.02", networkId: "eip155:8453" }],
             }),
           );
         }
@@ -583,19 +583,19 @@ describe("tools/call: validate_identifier", () => {
           : input instanceof URL
             ? input.toString()
             : input.url;
-      expect(url).toBe("https://api.test/validate?siret=38347481400015");
+      expect(url).toBe("https://api.test/validate?siret=38347481400100");
       return Promise.resolve(
         jsonResponse({
           valid: true,
           kind: "siret",
-          siret: "38347481400015",
+          siret: "38347481400100",
         }),
       );
     });
     vi.stubGlobal("fetch", mock);
 
     const response = await callTool("validate_identifier", {
-      siret: "38347481400015",
+      siret: "38347481400100",
     });
     const body = (await response.json()) as any;
 
@@ -603,7 +603,7 @@ describe("tools/call: validate_identifier", () => {
     expect(body.result.structuredContent).toMatchObject({
       valid: true,
       kind: "siret",
-      siret: "38347481400015",
+      siret: "38347481400100",
     });
   });
 
@@ -719,7 +719,7 @@ describe("discovery", () => {
       expect(body.payment).toMatchObject({
         protocol: "x402",
         network: "eip155:8453",
-        amount: "50000",
+        amount: "20000",
       });
       expect(body).not.toHaveProperty("agentToolsVerify");
     }

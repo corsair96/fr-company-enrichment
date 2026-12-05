@@ -1,7 +1,7 @@
 # Terms of Service
 
 **French Company Enrichment API**
-Last updated: 2026-12-01
+Last updated: 2026-12-05
 
 This file governs use of the **hosted service** at
 `https://fr-company-enrichment.apiforge.workers.dev` and the associated MCP
@@ -17,15 +17,16 @@ informational purposes.
 
 ## 2. Payment
 
-- Each successful call costs **0.05 USDC** on Base mainnet (`eip155:8453`),
+- Each successful call costs **0.02 USDC** on Base mainnet (`eip155:8453`),
   settled through x402 before data is returned.
 - Payment is final. Because settlement happens on-chain before the response is
   produced, a completed call is not refundable.
-- Malformed input is rejected with `400` *before* settlement and is never
-  charged. A well-formed query that matches no company returns `404` *after*
-  settlement; because the upfront flow settles before the lookup runs, that call
-  is charged.
-- If an upstream source fails and no data can be returned, open an issue with
+- **No result, no charge.** Malformed input is rejected with `400` before
+  settlement. A well-formed query that matches no company is resolved through
+  SIRENE *before* settlement and returns `404` without taking payment. If an
+  upstream source fails before settlement, the call returns `503` and is not
+  charged.
+- If a settlement succeeded but no data could be returned, open an issue with
   your settlement receipt and we will review a refund.
 
 ## 3. Acceptable use

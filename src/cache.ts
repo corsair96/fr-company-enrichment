@@ -3,10 +3,29 @@
  * Enrichment results live for 24h; settlement receipts are recorded for audit.
  */
 
-import type { CachedEnrichment, EnrichQuery, EnrichResponse } from "./types";
+import type {
+  CachedEnrichment,
+  CompanyMatch,
+  EnrichQuery,
+  EnrichResponse,
+  SiretEstablishment,
+} from "./types";
 
 export const CACHE_TTL_SECONDS = 24 * 60 * 60;
 export const SETTLEMENT_TTL_SECONDS = 24 * 60 * 60;
+
+/**
+ * Existence (SIRENE) results are cached briefly. The upstream API allows only
+ * 7 requests/second per IP and Workers share egress IPs, so popular companies
+ * must not be re-queried on every `/validate` call or on every new customer.
+ */
+export const EXISTENCE_TTL_SECONDS = 15 * 60;
+
+export interface ExistenceRecord {
+  found: boolean;
+  company?: CompanyMatch;
+  establishment?: SiretEstablishment;
+}
 
 export function cacheKey(query: EnrichQuery): string {
   if (query.kind === "domain") return `enrich:domain:${query.domain}`;
@@ -80,5 +99,46 @@ export async function recordSettlement(
     );
   } catch {
     // Best-effort.
+  }
+}
+
+function existenceKey(query: EnrichQuery): string {
+  if (query.kind === "domain") return `exists:domain:${query.domain}`;
+  if (query.kind === "siren") return `exists:siren:${query.siren}`;
+  return `exists:siret:${query.siret}`;
+}
+
+function isExistenceRecord(value: unknown): value is ExistenceRecord {
+  if (value === null || typeof value !== "object") return false;
+  const candidate = value as Record<string, unknown>;
+  if (candidate.found === false) return true;
+  return candidate.found === true && typeof candidate.company === "object";
+}
+
+/** Reads a short-lived existence record. Never throws. */
+export async function readExistence(
+  kv: KVNamespace,
+  query: EnrichQuery,
+): Promise<ExistenceRecord | null> {
+  try {
+    const value = await kv.get(existenceKey(query), "json");
+    return isExistenceRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Stores an existence record for 15 minutes. Never throws. */
+export async function writeExistence(
+  kv: KVNamespace,
+  query: EnrichQuery,
+  record: ExistenceRecord,
+): Promise<void> {
+  try {
+    await kv.put(existenceKey(query), JSON.stringify(record), {
+      expirationTtl: EXISTENCE_TTL_SECONDS,
+    });
+  } catch {
+    // Best-effort: KV write limits must not affect the answer.
   }
 }

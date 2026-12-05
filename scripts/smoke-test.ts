@@ -32,6 +32,31 @@ async function getJson(path: string): Promise<{ status: number; body: Json }> {
   return { status: response.status, body };
 }
 
+/**
+ * SIRENE allows ~7 requests/second per IP and Workers share egress IPs, so a
+ * burst of smoke runs can legitimately hit a `503 upstream_unavailable`. Ride
+ * that out before declaring the assertion failed.
+ */
+async function getJsonSettled(
+  path: string,
+  attempts = 4,
+): Promise<{ status: number; body: Json }> {
+  let result = await getJson(path);
+  for (let attempt = 1; attempt < attempts && result.status === 503; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    result = await getJson(path);
+  }
+  return result;
+}
+
+function skipBecauseUpstream(result: { status: number; body: Json }): boolean {
+  if (result.status !== 503) return false;
+  console.warn(
+    `⚠ upstream rate-limited (${JSON.stringify(result.body.error ?? "unknown")}), existence assertions skipped`,
+  );
+  return true;
+}
+
 async function main(): Promise<void> {
   console.log(`Smoke testing ${BASE_URL}\n`);
 
@@ -60,12 +85,30 @@ async function main(): Promise<void> {
   assert.equal(agent.body.name, "fr-company-enrichment");
   console.log("✓ /agent.json");
 
-  const valid = await getJson("/validate?domain=https%3A%2F%2Fwww.airbus.com%2Fcontact");
-  assert.equal(valid.status, 200);
-  assert.deepEqual(valid.body, { valid: true, kind: "domain", domain: "airbus.com" });
+  const valid = await getJsonSettled(
+    "/validate?domain=https%3A%2F%2Fwww.airbus.com%2Fcontact",
+  );
+  assert.equal(valid.body.valid, true);
+  assert.equal(valid.body.kind, "domain");
+  assert.equal(valid.body.domain, "airbus.com");
+  if (!skipBecauseUpstream(valid)) {
+    assert.equal(valid.status, 200);
+    assert.equal(valid.body.exists, true);
+    assert.equal((valid.body.preview as Json).siren, "383474814");
+  }
+
   const rejected = await getJson("/validate?domain=127.0.0.1");
   assert.equal(rejected.status, 400);
   assert.equal(rejected.body.valid, false);
+
+  const badChecksum = await getJson("/validate?siren=123456789");
+  assert.equal(badChecksum.status, 400, "invalid Luhn SIREN must be rejected");
+
+  const unknown = await getJsonSettled("/validate?siret=38347481498765");
+  if (!skipBecauseUpstream(unknown)) {
+    assert.equal(unknown.status, 404, "unknown company must return 404");
+    assert.equal(unknown.body.exists, false);
+  }
   console.log("✓ /validate");
 
   const root = await getJson("/");

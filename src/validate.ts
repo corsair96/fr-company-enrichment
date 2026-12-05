@@ -47,6 +47,50 @@ const DOMAIN_RE =
 const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 const INTEGER_IP_RE = /^(0x[0-9a-f]+|\d+)$/;
 
+/** La Poste's SIREN, the one documented checksum exception. */
+const LA_POSTE_SIREN = "356000000";
+
+/**
+ * Luhn checksum, as used by SIREN and SIRET.
+ *
+ * `passesLuhn("383474814") === true`; a typo such as `123456789` fails.
+ */
+export function passesLuhn(value: string): boolean {
+  let sum = 0;
+  let double = false;
+  for (let i = value.length - 1; i >= 0; i--) {
+    let digit = value.charCodeAt(i) - 48;
+    if (double) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+    double = !double;
+  }
+  return sum % 10 === 0;
+}
+
+/** Structural SIREN check: 9 digits plus a valid Luhn checksum. */
+export function isValidSiren(value: string): boolean {
+  if (!/^\d{9}$/.test(value)) return false;
+  return value === LA_POSTE_SIREN || passesLuhn(value);
+}
+
+/**
+ * Structural SIRET check: 14 digits plus a valid Luhn checksum.
+ *
+ * La Poste establishments are the documented exception and may instead satisfy
+ * the "digit sum is a multiple of 5" rule, so both forms are accepted.
+ */
+export function isValidSiret(value: string): boolean {
+  if (!/^\d{14}$/.test(value)) return false;
+  if (value.startsWith(LA_POSTE_SIREN)) {
+    const digitSum = [...value].reduce((sum, digit) => sum + Number(digit), 0);
+    return passesLuhn(value) || digitSum % 5 === 0;
+  }
+  return passesLuhn(value);
+}
+
 export type ParseResult =
   | { ok: true; query: EnrichQuery }
   | { ok: false; detail: string };
@@ -99,6 +143,8 @@ export function normalizeSiren(raw: string): string | null {
   if (!/^\d{9}$/.test(value)) return null;
   // Placeholder values such as 000000000 / 999999999 are not companies.
   if (/^(\d)\1{8}$/.test(value)) return null;
+  // A SIREN always carries a Luhn checksum, so a typo is rejected for free.
+  if (!isValidSiren(value)) return null;
   return value;
 }
 
@@ -106,13 +152,15 @@ export function normalizeSiren(raw: string): string | null {
 
     A SIRET is SIREN (9 digits) + NIC (5 digits, 00000–99999).
     Placeholder values (all-zero, all-nines, or matching NIC pattern) are
-    rejected. The NIC is *not* checksummed — the SIRENE API handles that.
+    rejected, and the 14-digit Luhn checksum (with the La Poste exception) is
+    enforced before any outbound call.
 */
 export function normalizeSiret(raw: string): string | null {
   const value = raw.replace(/[\s\u00a0.]/g, "");
   if (!/^\d{14}$/.test(value)) return null;
   // Reject placeholders.
   if (/^(\d)\1{13}$/.test(value)) return null;
+  if (!isValidSiret(value)) return null;
   return value;
 }
 
@@ -161,7 +209,7 @@ export function parseEnrichQuery(raw: {
       return {
         ok: false,
         detail:
-          "`siret` must be 14 digits (SIREN 9 digits + NIC 5 digits) and not a placeholder",
+          "`siret` must be 14 digits (SIREN 9 digits + NIC 5 digits), pass the Luhn checksum and not be a placeholder",
       };
     }
     return { ok: true, query: { kind: "siret", siret: normalized } };
@@ -173,7 +221,7 @@ export function parseEnrichQuery(raw: {
       return {
         ok: false,
         detail:
-          "`siren` must be 9 digits and not a placeholder such as 000000000",
+          "`siren` must be 9 digits, pass the Luhn checksum and not be a placeholder such as 000000000",
       };
     }
     return { ok: true, query: { kind: "siren", siren: normalized } };

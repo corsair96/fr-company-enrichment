@@ -1,8 +1,41 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import app from "../src/index";
 import { PAY_TO } from "../src/payment";
 import type { Env } from "../src/types";
+
+const AIRBUS = {
+  siren: "383474814",
+  siret: "38347481400100",
+  nom_complet: "AIRBUS",
+  nom_raison_sociale: "AIRBUS",
+  nature_juridique: "5710",
+  etat_administratif: "A",
+  siege: {
+    siret: "38347481400100",
+    code_postal: "31700",
+    libelle_commune: "BLAGNAC",
+  },
+  matching_etablissements: [
+    {
+      siret: "38347481400100",
+      est_siege: true,
+      adresse: "2 ROND-POINT DEWOITINE 31700 BLAGNAC",
+      date_debut_activite: "1991-10-18",
+    },
+  ],
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 /** Minimal in-memory KV stand-in (only `get`/`put` are used). */
 function makeKv(): KVNamespace {
@@ -21,7 +54,7 @@ function testEnv(): Env {
   return {
     ENRICH_CACHE: makeKv(),
     FACILITATOR_URL: "https://facilitator.payai.network",
-    PRICE_USDC: "50000",
+    PRICE_USDC: "20000",
     NETWORK: "base",
   } as Env;
 }
@@ -56,7 +89,7 @@ describe("free surface", () => {
     expect(body.services).toHaveLength(3);
     expect(body.services[0]).toMatchObject({
       endpoint: "/enrich?domain=airbus.com",
-      price: "$0.05",
+      price: "$0.02",
       asset: "USDC",
       payTo: PAY_TO,
       networkId: "eip155:8453",
@@ -103,7 +136,7 @@ describe("free surface", () => {
       expect(resource.accepts[0]).toMatchObject({
         scheme: "exact",
         network: "eip155:8453",
-        amount: "50000",
+        amount: "20000",
         asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
         payTo: PAY_TO,
       });
@@ -150,14 +183,47 @@ describe("free surface", () => {
     });
   });
 
-  it("validates input for free before payment", async () => {
+  it("validates existence for free before payment", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(jsonResponse({ results: [AIRBUS] })),
+      ),
+    );
+
     const ok = await get("/validate?domain=https%3A%2F%2Fwww.airbus.com%2Fcontact");
     expect(ok.status).toBe(200);
-    await expect(ok.json()).resolves.toEqual({
+    await expect(ok.json()).resolves.toMatchObject({
       valid: true,
+      exists: true,
       kind: "domain",
       domain: "airbus.com",
+      preview: { siren: "383474814", name: "AIRBUS", status: "active" },
     });
+
+    const siren = await get("/validate?siren=383474814");
+    expect(siren.status).toBe(200);
+    await expect(siren.json()).resolves.toMatchObject({
+      valid: true,
+      exists: true,
+      kind: "siren",
+      siren: "383474814",
+      preview: { siren: "383474814" },
+    });
+
+    const siret = await get("/validate?siret=38347481400100");
+    expect(siret.status).toBe(200);
+    await expect(siret.json()).resolves.toMatchObject({
+      valid: true,
+      exists: true,
+      kind: "siret",
+      siret: "38347481400100",
+    });
+  });
+
+  it("rejects malformed or checksum-invalid input without an upstream call", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
 
     const bad = await get("/validate?domain=127.0.0.1");
     expect(bad.status).toBe(400);
@@ -166,19 +232,58 @@ describe("free surface", () => {
       error: "invalid_input",
     });
 
-    const siren = await get("/validate?siren=383474814");
-    await expect(siren.json()).resolves.toEqual({
-      valid: true,
-      kind: "siren",
-      siren: "383474814",
+    const luhn = await get("/validate?siren=123456789");
+    expect(luhn.status).toBe(400);
+    await expect(luhn.json()).resolves.toMatchObject({
+      valid: false,
+      error: "invalid_input",
     });
 
-    const siret = await get("/validate?siret=38347481400100");
-    await expect(siret.json()).resolves.toEqual({
+    const badSiret = await get("/validate?siret=38347481400015");
+    expect(badSiret.status).toBe(400);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 for a well-formed but unknown company", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse({ results: [] })),
+    );
+
+    const response = await get("/validate?siren=999999998");
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({
       valid: true,
-      kind: "siret",
-      siret: "38347481400100",
+      exists: false,
+      kind: "siren",
+      siren: "999999998",
+      error: "company_not_found",
     });
+  });
+
+  it("returns 404 before settlement when the company does not exist", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ results: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await app.request(
+      "/enrich?siren=999999998",
+      {
+        method: "GET",
+        headers: { "PAYMENT-SIGNATURE": "fake-signature" },
+      },
+      testEnv(),
+    );
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({
+      error: "company_not_found",
+    });
+    // The facilitator is never contacted, so nothing can be settled.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]![0])).toContain(
+      "recherche-entreprises.api.gouv.fr",
+    );
   });
 
   it("serves the service root with the agent-tools ownership proof", async () => {

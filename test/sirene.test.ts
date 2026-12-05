@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NAF_LABELS } from "../src/data/naf";
-import { domainQueries, mapCompany, matchScore } from "../src/sources/sirene";
+import { domainQueries, fetchSirene, mapCompany, matchScore } from "../src/sources/sirene";
 
 const rawAirbus = {
   siren: "383474814",
@@ -149,5 +149,85 @@ describe("mapCompany", () => {
   it("rejects entries without a valid SIREN", () => {
     expect(mapCompany({ siren: "123", nom_complet: "X" })).toBeNull();
     expect(mapCompany({ nom_complet: "X" })).toBeNull();
+  });
+});
+
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("fetchSirene SIRET", () => {
+  it("finds the establishment in matching_etablissements", async () => {
+    const payload = {
+      results: [
+        {
+          ...rawAirbus,
+          matching_etablissements: [
+            {
+              siret: "38347481400100",
+              est_siege: true,
+              adresse: "2 ROND-POINT DEWOITINE 31700 BLAGNAC",
+              date_debut_activite: "1991-10-18",
+            },
+          ],
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() => Promise.resolve(jsonResponse(payload))),
+    );
+
+    const outcome = await fetchSirene({
+      kind: "siret",
+      siret: "38347481400100",
+    });
+
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    expect(outcome.data.company?.siren).toBe("383474814");
+    expect(outcome.data.establishment).toMatchObject({
+      siret: "38347481400100",
+      nic: "00100",
+      type_etablissement: "SIEGE",
+      est_siege: true,
+    });
+  });
+
+  it("returns no company when the SIRET does not match", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(jsonResponse({ results: [] })),
+    );
+
+    await expect(
+      fetchSirene({ kind: "siret", siret: "38347481400100" }),
+    ).resolves.toEqual({ ok: true, data: { company: null } });
+  });
+
+  it("retries once after a 429 instead of failing the request", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(null, { status: 429, headers: { "retry-after": "0" } }),
+      )
+      .mockImplementation(() =>
+        Promise.resolve(jsonResponse({ results: [rawAirbus] })),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const outcome = await fetchSirene({ kind: "siren", siren: "383474814" });
+
+    expect(outcome.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

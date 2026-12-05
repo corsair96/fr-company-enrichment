@@ -210,7 +210,7 @@ const TOOLS = [
       "Enrich a French company by public domain name, 9-digit SIREN or " +
       "14-digit SIRET. Returns legal identity (SIREN, SIRET, legal form, " +
       "status), address, NAF activity, financials, officers, LEI and VAT " +
-      "number. Paid: 0.05 USDC on Base via x402. Without `payment_signature` " +
+      "number. Paid: 0.02 USDC on Base via x402. Without `payment_signature` " +
       "the tool returns the x402 payment challenge instead of data; pay it " +
       "with an x402 client and call again with the base64 PAYMENT-SIGNATURE " +
       "value.",
@@ -231,7 +231,7 @@ const TOOLS = [
           type: "string",
           pattern: "^[0-9]{14}$",
           description:
-            "Fourteen-digit SIRET (SIREN + NIC), e.g. 38347481400015. Adds establishment details to the response.",
+            "Fourteen-digit SIRET (SIREN + NIC), e.g. 38347481400100. Adds establishment details to the response.",
         },
         payment_signature: {
           type: "string",
@@ -275,10 +275,12 @@ const TOOLS = [
     name: "validate_identifier",
     title: "Validate a domain, SIREN or SIRET before paying",
     description:
-      "Free check of a domain name, 9-digit SIREN or 14-digit SIRET: " +
-      "normalizes it and rejects IP addresses, internal hostnames, non-public " +
-      "TLDs and placeholder numbers. Use it before `enrich_company` so a " +
-      "malformed input never costs a paid call.",
+      "Free preflight for a domain name, 9-digit SIREN or 14-digit SIRET: " +
+      "normalizes it, rejects IP addresses, internal hostnames, non-public " +
+      "TLDs, placeholders and invalid SIREN/SIRET checksums, then resolves the " +
+      "company through SIRENE. Returns 200 with an identity preview when the " +
+      "company exists and 404 when it does not. Use it before `enrich_company` " +
+      "so a malformed or unknown identifier never costs a paid call.",
     inputSchema: {
       type: "object",
       properties: {
@@ -295,7 +297,7 @@ const TOOLS = [
         siret: {
           type: "string",
           pattern: "^[0-9]{14}$",
-          description: "Fourteen-digit SIRET to check, e.g. 38347481400015.",
+          description: "Fourteen-digit SIRET to check, e.g. 38347481400100.",
         },
       },
       additionalProperties: false,
@@ -309,7 +311,7 @@ const TOOLS = [
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
-      openWorldHint: false,
+      openWorldHint: true,
     },
   },
 ] as const;
@@ -372,7 +374,7 @@ async function enrichTool(
     const terms = accepts
       ? [
           `network: ${String(accepts.network ?? "eip155:8453")}`,
-          `amount: ${String(accepts.amount ?? "50000")} (0.05 USDC, 6 decimals)`,
+          `amount: ${String(accepts.amount ?? "20000")} (0.02 USDC, 6 decimals)`,
           `asset: ${String(accepts.asset ?? "")}`,
           `payTo: ${String(accepts.payTo ?? "")}`,
         ].join("\n")
@@ -380,7 +382,7 @@ async function enrichTool(
 
     return textResult(
       [
-        "Payment required: this endpoint costs 0.05 USDC on Base via x402 v2.",
+        "Payment required: this endpoint costs 0.02 USDC on Base via x402 v2.",
         terms,
         "",
         "Pay with an x402 v2 client (for example @x402/fetch) and call",
@@ -485,9 +487,17 @@ async function validateTool(
   const body = await readJson(response);
   const result = isObject(body) ? body : { valid: false, error: "invalid_input" };
 
-  if (response.status === 400) {
-    // A rejected input is a useful answer, not a tool failure.
+  if (response.status === 400 || response.status === 404) {
+    // Rejected input and "no such company" are both useful answers, not tool
+    // failures: a 404 is exactly the case where paying would be pointless.
     return textResult(JSON.stringify(result, null, 2), result);
+  }
+  if (response.status === 503) {
+    return textResult(
+      "The SIRENE registry is unavailable right now. Try again later; you were not charged.",
+      { error: "upstream_unavailable" },
+      true,
+    );
   }
   if (!response.ok) {
     return textResult(
@@ -939,7 +949,7 @@ function serverCard(c: Context<{ Bindings: Env }>) {
       version: 2,
       network: "eip155:8453",
       asset: "USDC",
-      amount: "50000",
+      amount: "20000",
       payTo: "0x5C153d500a2b781fc235cc2Bd91F148b16957166",
     },
   };
