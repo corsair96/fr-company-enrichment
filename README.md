@@ -193,36 +193,44 @@ Listed in the official registry as
 
 Results are cached in Workers KV for 24 hours.
 
-## Run it yourself
+## Verify it locally
+
+The source is public so it can be audited, not so it can be re-hosted.
 
 ```bash
 npm install
+npm run typecheck    # strict TypeScript, no emit
+npm test             # vitest unit tests — no network, no wallet, no secrets
 npm run dev          # wrangler dev on http://localhost:8787
-npm test             # unit tests (no network)
-npm run typecheck
-npm run smoke        # free surface; paid checks need TEST_WALLET_PRIVATE_KEY
-npm run smoke:mcp
+npm run smoke        # free surface of a running instance (default :8787)
+npm run smoke:mcp    # MCP handshake, discovery and tools
 ```
 
-Deploy:
+The tests cover the parts you would want to check before trusting a paid
+endpoint: input validation and SSRF rejection, settlement ordering, cache
+behaviour, the aggregation rules and the error contract. `npm run smoke`
+skips the paid checks unless `TEST_WALLET_PRIVATE_KEY` is set, so the free
+surface can be verified without a funded wallet.
 
-```bash
-npx wrangler deploy                              # API Worker
-npx wrangler deploy -c mcp/wrangler.jsonc        # MCP Worker
-```
-
-Configuration lives in `wrangler.jsonc` and `mcp/wrangler.jsonc`. Secrets (such
-as `PAPERS_API_KEY`) go through `wrangler secret put` and never into the repo.
+This is evaluation, not operation: reading, running and testing the code is
+what the licence permits; hosting it in production or embedding it in a
+product is not. If you only want the data, skip all of the above and call the
+hosted API — no install, no licence, 0.02 USDC per call.
 
 ## Layout
 
 ```
-src/          API Worker: routing, payment, validation, sources, aggregation
-mcp/          MCP Worker: JSON-RPC over Streamable HTTP
-public/       static assets (OpenAPI, llms.txt, robots.txt)
-test/         vitest unit tests
-scripts/      smoke tests and local preview
-examples/     client-side examples (MIT licensed)
+src/           API Worker: routing, x402 payment, validation, sources, aggregation
+mcp/           MCP Worker: JSON-RPC over Streamable HTTP; calls the API through a
+               service binding, so no pipeline runs on the MCP side
+public/        static assets served free by Cloudflare, outside the Worker's CPU
+               budget: OpenAPI 3.1, llms.txt, robots.txt, headers
+test/          vitest unit tests — no network, no wallet
+scripts/       smoke tests (free surface, MCP) and a local preview helper
+examples/      client-side examples (MIT licensed)
+wrangler.jsonc, mcp/wrangler.jsonc   Worker bindings, variables and routes
+server.json    MCP registry manifest
+LICENSE, TERMS.md                    code licence (BSL 1.1) and hosted-service terms
 ```
 
 ## License
