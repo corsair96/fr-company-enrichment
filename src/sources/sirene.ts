@@ -168,13 +168,15 @@ export function domainQueries(domain: string): {
 }
 
 /**
- * The public API enforces roughly 7 requests/second per IP. Workers share
- * egress IPs with other services, so an occasional `429` or transient `5xx` is
- * expected: retry twice with a short jittered delay instead of failing a paid
- * request on a burst.
+ * The public API enforces roughly 7 requests/second per IP and 30/second per
+ * ASN. Workers share egress IPs with other Cloudflare customers, so a `429` is
+ * common noise rather than a sign of our own load. Retry with an increasing
+ * delay (honouring `Retry-After` when present) instead of failing a request on
+ * someone else's burst.
  */
 const RETRY_MAX_ATTEMPTS = 3;
-const RETRY_BASE_MS = 300;
+const RETRY_BASE_MS = 700;
+const RETRY_MAX_WAIT_MS = 3_000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -196,13 +198,13 @@ async function fetchJsonWithRetry(url: string): Promise<unknown> {
       lastError = error;
       if (!isRetryable(error) || attempt === RETRY_MAX_ATTEMPTS) throw error;
 
-      // Honor `Retry-After` when the API provides it; never wait more than 1s
-      // per retry so a paid request still answers quickly.
+      // Honor `Retry-After` when the API provides it, otherwise back off
+      // 0.7s then 1.4s. Capped so a request still answers in a few seconds.
       const requested =
         error instanceof HttpFailure && error.retryAfterMs !== undefined
           ? error.retryAfterMs
-          : RETRY_BASE_MS * attempt;
-      await sleep(Math.min(requested, 1_000) + Math.random() * 150);
+          : RETRY_BASE_MS * 2 ** (attempt - 1);
+      await sleep(Math.min(requested, RETRY_MAX_WAIT_MS) + Math.random() * 150);
     }
   }
 
